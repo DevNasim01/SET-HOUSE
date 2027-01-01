@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getShortlistedListings, toggleShortlistItem } from '@/lib/store';
 
 export async function GET() {
-  const results = getShortlistedListings();
+  const results = await getShortlistedListings();
   return NextResponse.json({ results });
 }
 
@@ -14,6 +14,6 @@ export async function POST(req: NextRequest) {
       { status: 400 }
     );
   }
-  const shortlisted = toggleShortlistItem(String(body.listing_id));
+  const shortlisted = await toggleShortlistItem(String(body.listing_id));
   return NextResponse.json({ shortlisted });
 }

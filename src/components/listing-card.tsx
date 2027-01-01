@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { ListingRecord, formatINR } from '@/lib/rules';
 import { PRICE_UNIT_LABELS, ListingKind } from '@/lib/taxonomy';
+import { CloudinaryPhoto } from '@/components/cloudinary-photo';
 
 const KIND_ACCENTS: Record<
   ListingKind,
@@ -76,6 +77,7 @@ export function CategoryIcon({
   if (
     category.includes('mic') ||
     category.includes('audio') ||
+    category === 'sound' ||
     category.includes('sound')
   ) {
     return <Mic className={className} />;
@@ -104,17 +106,28 @@ export function ListingCoverVisual({
 }) {
   const [imgError, setImgError] = useState(false);
   const style = KIND_ACCENTS[listing.kind] || KIND_ACCENTS.equipment_hire;
+  const photos = (listing.media || []).filter((m) => m.kind === 'photo');
+  const activeCover = listing.cover_url || photos[0]?.url || null;
 
-  if (listing.cover_url && !imgError) {
+  if (activeCover && !imgError) {
     return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img
-        src={listing.cover_url}
-        alt={listing.title}
-        referrerPolicy="no-referrer"
-        onError={() => setImgError(true)}
-        className={`aspect-[4/3] w-full object-cover ${className}`}
-      />
+      <div className={`relative aspect-[4/3] w-full overflow-hidden bg-[#0D1118] ${className}`}>
+        <CloudinaryPhoto
+          src={activeCover}
+          alt={listing.title}
+          width={800}
+          height={600}
+          loading="eager"
+          onError={() => setImgError(true)}
+          className="h-full w-full object-cover"
+        />
+        {photos.length > 1 && (
+          <span className="absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-md border border-white/15 bg-[#0A0D12]/80 px-2 py-0.5 font-mono text-[11px] font-semibold text-white backdrop-blur-sm">
+            <Camera className="h-3 w-3 text-amber-400" />
+            {photos.length}/4
+          </span>
+        )}
+      </div>
     );
   }
 
@@ -185,11 +198,17 @@ export function ListingCard({ listing }: { listing: ListingRecord }) {
             </span>
             <span aria-hidden="true">·</span>
             <span>{listing.kind_label}</span>
+            {listing.kind === 'equipment_sale' && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="font-medium text-emerald-400">COD</span>
+              </>
+            )}
             {listing.condition && (
               <>
                 <span aria-hidden="true">·</span>
                 <span className="capitalize text-slate-300">
-                  {listing.condition} condition
+                  {listing.condition}
                 </span>
               </>
             )}
@@ -207,7 +226,9 @@ export function ListingCard({ listing }: { listing: ListingRecord }) {
                 {formatINR(listing.price_paise)}{' '}
                 {listing.price_paise !== null && (
                   <span className="font-sans text-xs font-normal text-slate-400">
-                    {PRICE_UNIT_LABELS[listing.price_unit]}
+                    {listing.kind === 'equipment_sale'
+                      ? '· Cash on Delivery'
+                      : PRICE_UNIT_LABELS[listing.price_unit]}
                   </span>
                 )}
               </div>

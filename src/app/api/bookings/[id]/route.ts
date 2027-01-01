@@ -47,16 +47,24 @@ export async function POST(
 
     const result = await performBookingAction(
       id,
-      body.action as BookingActionType,
+      String(body.action) as BookingActionType,
       {
-        quoteRupees: body.quote_rupees,
-        note: body.note,
-        actorRole: body.actor_role || 'provider',
+        quoteRupees:
+          body.quote_rupees !== undefined && body.quote_rupees !== null
+            ? Number(body.quote_rupees)
+            : undefined,
+        note: typeof body.note === 'string' ? body.note : undefined,
+        dispatchNote:
+          typeof body.dispatch_note === 'string'
+            ? body.dispatch_note
+            : undefined,
+        actorRole: body.actor_role === 'customer' ? 'customer' : 'provider',
       }
     );
     return NextResponse.json({
       ...result.booking,
       listing: result.listing,
+      listingAutoRemoved: result.listingAutoRemoved,
     });
   } catch (err) {
     const message =

@@ -1,9 +1,19 @@
 'use client';
 
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'motion/react';
-import { Check, Plus, Trash2, Wand2, Calendar } from 'lucide-react';
+import {
+  Check,
+  Plus,
+  Trash2,
+  Wand2,
+  Calendar,
+  ImagePlus,
+  Loader2,
+  Star,
+  AlertCircle,
+} from 'lucide-react';
 import {
   KINDS,
   ListingKind,
@@ -13,12 +23,20 @@ import {
   getCategoryLabel,
   getKindLabel,
 } from '@/lib/taxonomy';
-import { ListingRecord, AvailabilityMode } from '@/lib/rules';
+import {
+  ListingRecord,
+  ListingMediaItem,
+  AvailabilityMode,
+  MAX_LISTING_PHOTOS,
+  isSafeMediaSource,
+  toLocalISODate,
+} from '@/lib/rules';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Card } from '@/components/ui/card';
 import { ListingCard } from '@/components/listing-card';
+import { CloudinaryPhoto } from '@/components/cloudinary-photo';
 import { AvailabilityCalendar } from '@/components/availability-calendar';
 import { useApp } from '@/components/app-provider';
 
@@ -86,8 +104,17 @@ const DEMO_TEMPLATES: DemoTemplate[] = [
   },
 ];
 
+const CLOUDINARY_SAMPLE_IDS = [
+  { id: 'cld-sample-5', label: 'Sample #1 (cld-sample-5)' },
+  { id: 'cld-sample-4', label: 'Sample #2 (cld-sample-4)' },
+  { id: 'cld-sample-3', label: 'Sample #3 (cld-sample-3)' },
+  { id: 'cld-sample-2', label: 'Sample #4 (cld-sample-2)' },
+];
+
 export function ListingForm({ listingId }: { listingId?: string }) {
   const router = useRouter();
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const photoSeqRef = useRef<number>(0);
   const { toast, startLoader, stopLoader, currentUser } = useApp();
 
   const [kind, setKind] = useState<ListingKind>('equipment_hire');
@@ -100,13 +127,25 @@ export function ListingForm({ listingId }: { listingId?: string }) {
   const [condition, setCondition] = useState<'new' | 'used'>('used');
   const [active, setActive] = useState<boolean>(true);
   const [verified, setVerified] = useState<boolean>(true);
-  const [coverUrl, setCoverUrl] = useState<string>('');
+
+  const [photos, setPhotos] = useState<ListingMediaItem[]>([]);
+  const [photoInput, setPhotoInput] = useState<string>('');
+  const [uploadingPhotos, setUploadingPhotos] = useState<boolean>(false);
+  const [photoError, setPhotoError] = useState<string>('');
+  const [cloudinaryStatus, setCloudinaryStatus] = useState<{
+    configured: boolean;
+    cloudName: string;
+  }>({
+    configured: false,
+    cloudName: 'eue7ssql',
+  });
+
   const [availabilityMode, setAvailabilityMode] =
     useState<AvailabilityMode>('always');
   const [availableUntil, setAvailableUntil] = useState<string>(() => {
     const d = new Date();
     d.setDate(d.getDate() + 60);
-    return d.toISOString().slice(0, 10);
+    return toLocalISODate(d);
   });
   const [blockedDates, setBlockedDates] = useState<string[]>([]);
   const [bookedDates, setBookedDates] = useState<string[]>([]);
@@ -123,6 +162,20 @@ export function ListingForm({ listingId }: { listingId?: string }) {
   const [saving, setSaving] = useState<boolean>(false);
 
   const categoryGroups = useMemo(() => getCategoriesForKind(kind), [kind]);
+
+  useEffect(() => {
+    fetch('/api/cloudinary/upload')
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data) {
+          setCloudinaryStatus({
+            configured: Boolean(data.configured),
+            cloudName: data.cloudName || 'eue7ssql',
+          });
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     if (!listingId) return;
@@ -142,7 +195,21 @@ export function ListingForm({ listingId }: { listingId?: string }) {
         if (l.condition) setCondition(l.condition);
         setActive(l.active);
         setVerified(Boolean(l.verified_until));
-        setCoverUrl(l.cover_url || '');
+        const loadedMedia = (l.media || [])
+          .filter((m) => m.kind === 'photo')
+          .slice(0, MAX_LISTING_PHOTOS);
+        if (loadedMedia.length > 0) {
+          setPhotos(loadedMedia);
+        } else if (l.cover_url) {
+          setPhotos([
+            {
+              id: `${l.id}-m1`,
+              kind: 'photo',
+              url: l.cover_url,
+              caption: l.title,
+            },
+          ]);
+        }
         setAvailabilityMode(l.availability_mode || 'always');
         if (l.available_until) setAvailableUntil(l.available_until);
         setBlockedDates(l.blocked_dates || []);
@@ -154,8 +221,9 @@ export function ListingForm({ listingId }: { listingId?: string }) {
       })
       .finally(() => {
         setLoadingExisting(false);
+        stopLoader();
       });
-  }, [listingId]);
+  }, [listingId, stopLoader]);
 
   function handleKindChange(nextKind: ListingKind) {
     setKind(nextKind);
@@ -180,6 +248,126 @@ export function ListingForm({ listingId }: { listingId?: string }) {
     setSpecs(tpl.specs);
     setError('');
     toast(`Loaded "${tpl.label}" preset into form`, 'info');
+  }
+
+  async function handleFileUpload(fileList: FileList | null) {
+    if (!fileList || fileList.length === 0) return;
+    setPhotoError('');
+
+    const remainingSlots = MAX_LISTING_PHOTOS - photos.length;
+    if (remainingSlots <= 0) {
+      const msg = `Maximum ${MAX_LISTING_PHOTOS} photos allowed per listing. Remove a photo first.`;
+      setPhotoError(msg);
+      toast(msg, 'error');
+      return;
+    }
+
+    const selectedFiles = Array.from(fileList);
+    if (selectedFiles.length > remainingSlots) {
+      const msg = `At most ${MAX_LISTING_PHOTOS} photos are allowed per listing. You can add ${remainingSlots} more.`;
+      setPhotoError(msg);
+      toast(msg, 'error');
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      return;
+    }
+
+    setUploadingPhotos(true);
+    startLoader();
+    try {
+      const fd = new FormData();
+      fd.append('existingCount', String(photos.length));
+      for (const f of selectedFiles) {
+        fd.append('files', f);
+      }
+
+      const res = await fetch('/api/cloudinary/upload', {
+        method: 'POST',
+        body: fd,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Photo upload failed.');
+      }
+
+      const uploadedItems: ListingMediaItem[] = data.uploaded || [];
+      setPhotos((prev) =>
+        [...prev, ...uploadedItems].slice(0, MAX_LISTING_PHOTOS)
+      );
+      toast(
+        `Uploaded ${uploadedItems.length} photo${uploadedItems.length > 1 ? 's' : ''} to Cloudinary!`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Upload failed.';
+      setPhotoError(msg);
+      toast(msg, 'error');
+    } finally {
+      setUploadingPhotos(false);
+      stopLoader();
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  }
+
+  function handleAddPhotoSource(rawSource?: string) {
+    const candidate = (rawSource ?? photoInput).trim();
+    setPhotoError('');
+
+    if (!candidate) return;
+    if (!isSafeMediaSource(candidate)) {
+      const msg =
+        'Enter a valid Cloudinary Public ID (e.g. cld-sample-5) or HTTPS URL.';
+      setPhotoError(msg);
+      toast(msg, 'error');
+      return;
+    }
+
+    if (photos.length >= MAX_LISTING_PHOTOS) {
+      const msg = `Maximum ${MAX_LISTING_PHOTOS} photos allowed per listing.`;
+      setPhotoError(msg);
+      toast(msg, 'error');
+      return;
+    }
+    if (photos.some((p) => p.url === candidate)) {
+      const msg = 'This photo is already attached to your listing.';
+      setPhotoError(msg);
+      toast(msg, 'info');
+      return;
+    }
+
+    photoSeqRef.current += 1;
+    const uniqueId =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `photo-${Date.now().toString(36)}-${photoSeqRef.current}`;
+
+    setPhotos((prev) => {
+      if (prev.length >= MAX_LISTING_PHOTOS) return prev;
+      if (prev.some((p) => p.url === candidate)) return prev;
+      const nextItem: ListingMediaItem = {
+        id: uniqueId,
+        kind: 'photo',
+        url: candidate,
+        public_id: !candidate.startsWith('http') ? candidate : null,
+        caption: title.trim() || `Photo ${prev.length + 1}`,
+      };
+      return [...prev, nextItem].slice(0, MAX_LISTING_PHOTOS);
+    });
+    if (!rawSource) setPhotoInput('');
+    toast('Photo attached to listing', 'info');
+  }
+
+  function handleSetCoverPhoto(idx: number) {
+    if (idx <= 0 || idx >= photos.length) return;
+    setPhotos((prev) => {
+      const chosen = prev[idx];
+      const rest = prev.filter((_, i) => i !== idx);
+      return [chosen, ...rest];
+    });
+    toast('Updated listing cover photo', 'info');
+  }
+
+  function handleRemovePhoto(idx: number) {
+    setPhotos((prev) => prev.filter((_, i) => i !== idx));
+    setPhotoError('');
   }
 
   function handleAddSpec() {
@@ -226,8 +414,16 @@ export function ListingForm({ listingId }: { listingId?: string }) {
       setError('Please enter a city.');
       return;
     }
-    if (availabilityMode === 'until_date' && !availableUntil) {
+    if (
+      kind !== 'equipment_sale' &&
+      availabilityMode === 'until_date' &&
+      !availableUntil
+    ) {
       setError('Please pick an Available Till date.');
+      return;
+    }
+    if (photos.length > MAX_LISTING_PHOTOS) {
+      setError(`At most ${MAX_LISTING_PHOTOS} photos are allowed per listing.`);
       return;
     }
 
@@ -235,6 +431,8 @@ export function ListingForm({ listingId }: { listingId?: string }) {
     startLoader();
 
     try {
+      const isSale = kind === 'equipment_sale';
+      const cappedPhotos = photos.slice(0, MAX_LISTING_PHOTOS);
       const payload = {
         kind,
         category,
@@ -243,19 +441,20 @@ export function ListingForm({ listingId }: { listingId?: string }) {
         city: city.trim(),
         price_rupees:
           priceRupees.trim() === '' ? null : Math.round(Number(priceRupees)),
-        price_unit: kind === 'equipment_sale' ? 'item' : priceUnit,
-        condition: kind === 'equipment_sale' ? condition : null,
+        price_unit: isSale ? 'item' : priceUnit,
+        condition: isSale ? condition : null,
         active,
         verified,
         specs,
-        cover_url: coverUrl.trim() || null,
+        cover_url: cappedPhotos[0]?.url || null,
+        media: cappedPhotos,
         owner_id: currentUser.id,
         owner_slug: currentUser.slug,
         owner_name: currentUser.studioName,
-        availability_mode: availabilityMode,
+        availability_mode: isSale ? 'always' : availabilityMode,
         available_until:
-          availabilityMode === 'until_date' ? availableUntil : null,
-        blocked_dates: blockedDates,
+          !isSale && availabilityMode === 'until_date' ? availableUntil : null,
+        blocked_dates: isSale ? [] : blockedDates,
       };
 
       const res = await fetch(
@@ -315,8 +514,8 @@ export function ListingForm({ listingId }: { listingId?: string }) {
     owner_role: getKindLabel(kind),
     rating: 4.9,
     review_count: 12,
-    cover_url: coverUrl.trim() || null,
-    media: [],
+    cover_url: photos[0]?.url || null,
+    media: photos,
     specs,
     availability_mode: availabilityMode,
     available_until:
@@ -335,6 +534,8 @@ export function ListingForm({ listingId }: { listingId?: string }) {
       </div>
     );
   }
+
+  const remainingSlots = MAX_LISTING_PHOTOS - photos.length;
 
   return (
     <div className="grid gap-8 lg:grid-cols-[1fr_360px]">
@@ -374,6 +575,181 @@ export function ListingForm({ listingId }: { listingId?: string }) {
               {error}
             </motion.div>
           )}
+
+          {/* Multi-Photo Cloudinary Uploader Card (Max 4 Photos) */}
+          <Card className="p-6 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-sm font-bold text-white flex items-center gap-2">
+                  <ImagePlus className="h-4 w-4 text-amber-400" />
+                  Listing Photos (Cloudinary · Max {MAX_LISTING_PHOTOS} Photos)
+                </h2>
+                <p className="text-xs text-slate-400 mt-0.5">
+                  Upload up to {MAX_LISTING_PHOTOS} photos. The first photo is
+                  shown as the cover on Explore.
+                </p>
+              </div>
+              <span
+                className={`rounded-md border px-2.5 py-1 font-mono text-xs font-bold tabular-nums ${
+                  photos.length >= MAX_LISTING_PHOTOS
+                    ? 'border-amber-500/40 bg-amber-500/15 text-amber-300'
+                    : 'border-[#242E3D] bg-[#0A0D12] text-slate-200'
+                }`}
+              >
+                {photos.length} / {MAX_LISTING_PHOTOS} photos
+              </span>
+            </div>
+
+            {!cloudinaryStatus.configured && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
+                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                <span>
+                  Direct file uploads require{' '}
+                  <code className="font-mono text-amber-300">CLOUDINARY_URL</code>{' '}
+                  set in <strong>Settings → Secrets</strong> (cloud{' '}
+                  <code className="font-mono">{cloudinaryStatus.cloudName}</code>
+                  ). You can also attach any Cloudinary Public ID or HTTPS photo
+                  URL below.
+                </span>
+              </div>
+            )}
+
+            {/* File Upload Trigger */}
+            <div className="flex flex-wrap items-center gap-3">
+              <input
+                ref={fileInputRef}
+                id="cloudinary-photo-files"
+                type="file"
+                multiple
+                accept="image/jpeg,image/png,image/webp,image/avif"
+                disabled={uploadingPhotos || remainingSlots <= 0}
+                onChange={(e) => handleFileUpload(e.target.files)}
+                className="sr-only"
+              />
+              <Button
+                type="button"
+                variant="secondary"
+                disabled={uploadingPhotos || remainingSlots <= 0}
+                onClick={() => fileInputRef.current?.click()}
+              >
+                {uploadingPhotos ? (
+                  <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
+                ) : (
+                  <ImagePlus className="h-4 w-4" />
+                )}
+                {uploadingPhotos
+                  ? 'Uploading to Cloudinary…'
+                  : remainingSlots <= 0
+                    ? `Limit Reached (${MAX_LISTING_PHOTOS}/${MAX_LISTING_PHOTOS})`
+                    : `Upload Photos (${remainingSlots} left)`}
+              </Button>
+
+              <div className="flex flex-1 min-w-[220px] gap-2">
+                <Input
+                  aria-label="Cloudinary Public ID or HTTPS image URL"
+                  placeholder="Paste Cloudinary public ID (e.g. cld-sample-5) or HTTPS URL"
+                  disabled={remainingSlots <= 0}
+                  value={photoInput}
+                  onChange={(e) => {
+                    setPhotoInput(e.target.value);
+                    setPhotoError('');
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddPhotoSource();
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={remainingSlots <= 0 || !photoInput.trim()}
+                  onClick={() => handleAddPhotoSource()}
+                >
+                  <Plus className="h-4 w-4" />
+                  Add
+                </Button>
+              </div>
+            </div>
+
+            {/* Quick Cloudinary Sample Attach Bar */}
+            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+              <span className="text-slate-400 mr-1">Quick Cloudinary samples:</span>
+              {CLOUDINARY_SAMPLE_IDS.map((sample) => {
+                const alreadyAdded = photos.some((p) => p.url === sample.id);
+                return (
+                  <button
+                    key={sample.id}
+                    type="button"
+                    disabled={remainingSlots <= 0 || alreadyAdded}
+                    onClick={() => handleAddPhotoSource(sample.id)}
+                    className="rounded border border-[#242E3D] bg-[#0D1118] px-2 py-1 text-slate-300 hover:border-amber-500/50 hover:text-amber-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
+                  >
+                    + {sample.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {photoError && (
+              <p
+                role="alert"
+                className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-200"
+              >
+                {photoError}
+              </p>
+            )}
+
+            {/* Up to 4 Photo Tiles Grid */}
+            {photos.length > 0 && (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 pt-1">
+                {photos.map((photo, idx) => (
+                  <div
+                    key={`${photo.url}-${idx}`}
+                    className="group relative overflow-hidden rounded-xl border border-[#242E3D] bg-[#0A0D12]"
+                  >
+                    <div className="aspect-[4/3] w-full overflow-hidden">
+                      <CloudinaryPhoto
+                        src={photo.url}
+                        alt={photo.caption || `Listing photo ${idx + 1}`}
+                        width={400}
+                        height={300}
+                        loading="eager"
+                        cloudNameOverride={cloudinaryStatus.cloudName}
+                        className="h-full w-full object-cover"
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between gap-1 border-t border-[#1E2633] px-2 py-1.5 text-[11px]">
+                      {idx === 0 ? (
+                        <span className="inline-flex items-center gap-1 font-semibold text-amber-400">
+                          <Star className="h-3 w-3 fill-amber-400" />
+                          Cover
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => handleSetCoverPhoto(idx)}
+                          className="text-slate-300 hover:text-amber-400 cursor-pointer transition-colors"
+                        >
+                          Set Cover
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        aria-label={`Remove photo ${idx + 1}`}
+                        onClick={() => handleRemovePhoto(idx)}
+                        className="text-slate-400 hover:text-rose-400 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+          </Card>
 
           <Card className="p-6 space-y-5">
             <div className="grid gap-4 sm:grid-cols-2">
@@ -554,7 +930,22 @@ export function ListingForm({ listingId }: { listingId?: string }) {
             </div>
 
             {/* Availability Window & Off-Dates Configuration */}
-            {kind !== 'equipment_sale' && (
+            {kind === 'equipment_sale' ? (
+              <div className="border-t border-[#1E2633] pt-5">
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs text-slate-200 space-y-1">
+                  <div className="font-bold text-emerald-300">
+                    Direct Equipment Purchase · Cash on Delivery (No Calendar
+                    Required)
+                  </div>
+                  <p className="text-slate-300 leading-relaxed">
+                    Buyers submit a <strong>Book Request (COD)</strong> with
+                    their delivery address. Once you mark the item{' '}
+                    <strong>Delivered</strong> after cash handover, this listing
+                    is automatically removed from the marketplace.
+                  </p>
+                </div>
+              </div>
+            ) : (
               <div className="border-t border-[#1E2633] pt-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -606,7 +997,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                     <Input
                       id="available-until"
                       type="date"
-                      min={new Date().toISOString().slice(0, 10)}
+                      min={toLocalISODate()}
                       value={availableUntil}
                       onChange={(e) => setAvailableUntil(e.target.value)}
                     />
@@ -743,8 +1134,8 @@ export function ListingForm({ listingId }: { listingId?: string }) {
         </div>
         <p className="text-xs text-slate-500 leading-relaxed">
           Once published, your listing appears in Explore and under My Account →
-          My Listings where you can manage booking requests and calendar
-          availability.
+          My Listings where you can manage booking requests and up to{' '}
+          {MAX_LISTING_PHOTOS} Cloudinary photos.
         </p>
       </aside>
     </div>

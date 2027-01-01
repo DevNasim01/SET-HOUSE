@@ -106,7 +106,7 @@ export async function POST(
     }
 
     if (body.type === 'toggle_shortlist') {
-      const shortlisted = toggleShortlistItem(id);
+      const shortlisted = await toggleShortlistItem(id);
       return NextResponse.json({ shortlisted });
     }
 

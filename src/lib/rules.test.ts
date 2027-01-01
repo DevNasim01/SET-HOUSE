@@ -10,6 +10,13 @@ import {
   filterAndSortListings,
   createListingRecordFromInput,
   isDateAvailableForListing,
+  isBookingLockingDates,
+  reconcileBookingLifecycleByDate,
+  getStatusLabel,
+  getStagesForOrderType,
+  MAX_LISTING_PHOTOS,
+  isSafeMediaSource,
+  normalizeListingMedia,
   BookingRecord,
   BOOKING_STATUS_LABELS,
 } from './rules';
@@ -90,11 +97,74 @@ test('validateListingInput enforces required fields and availability window rule
     }).valid,
     true
   );
+  assert.equal(
+    validateListingInput({
+      kind: 'equipment_sale',
+      category: 'lenses',
+      title: 'Cooke SP3 5-Lens Kit',
+      description: 'Mint condition in hard flight case for Cash on Delivery.',
+      city: 'Mumbai',
+      price_rupees: 1450000,
+      price_unit: 'item',
+      condition: 'used',
+    }).valid,
+    true
+  );
+  assert.equal(MAX_LISTING_PHOTOS, 4);
+  assert.equal(
+    validateListingInput({
+      kind: 'equipment_hire',
+      category: 'cinema-camera',
+      title: 'Sony FX6 Cinema Package',
+      description: 'Includes 3x V-mount batteries and Atomos monitor.',
+      city: 'Mumbai',
+      price_rupees: 7500,
+      price_unit: 'day',
+      media: [
+        { id: '1', kind: 'photo', url: 'cld-sample-1' },
+        { id: '2', kind: 'photo', url: 'cld-sample-2' },
+        { id: '3', kind: 'photo', url: 'cld-sample-3' },
+        { id: '4', kind: 'photo', url: 'cld-sample-4' },
+        { id: '5', kind: 'photo', url: 'cld-sample-5' },
+      ],
+    }).valid,
+    false
+  );
 });
 
-test('5-stage booking lifecycle transitions from Request -> Accept & Confirm -> Delivered -> In Progress -> Completion', () => {
-  const initial: BookingRecord = {
+test('isSafeMediaSource and normalizeListingMedia enforce max 4 photos and safe Cloudinary sources', () => {
+  assert.equal(isSafeMediaSource('cld-sample-5'), true);
+  assert.equal(
+    isSafeMediaSource('https://res.cloudinary.com/eue7ssql/image/upload/v1/demo.jpg'),
+    true
+  );
+  assert.equal(isSafeMediaSource('javascript:alert(1)'), false);
+  assert.equal(isSafeMediaSource('data:text/html,<script>'), false);
+
+  const normalized = normalizeListingMedia(
+    [
+      { id: '1', kind: 'photo', url: 'cld-sample-1' },
+      { id: '2', kind: 'photo', url: 'cld-sample-2' },
+      { id: '3', kind: 'photo', url: 'cld-sample-3' },
+      { id: '4', kind: 'photo', url: 'cld-sample-4' },
+      { id: '5', kind: 'photo', url: 'cld-sample-5' },
+    ],
+    null,
+    'lst-test',
+    'Demo Kit'
+  );
+  assert.equal(normalized.media.length, 4);
+  assert.equal(normalized.cover_url, 'cld-sample-1');
+});
+
+function buildSampleBooking(overrides: Partial<BookingRecord> = {}): BookingRecord {
+  return {
     id: 'bk-test',
+    order_type: 'rental',
+    payment_method: 'cash_on_delivery',
+    fulfillment_mode: 'delivery',
+    shipping_address: 'Stage 4 Madh Island, Mumbai',
+    dispatch_note: null,
     listing_id: 'lst-1',
     listing_title: 'Sony FX6 Kit',
     listing_kind: 'equipment_hire',
@@ -111,12 +181,18 @@ test('5-stage booking lifecycle transitions from Request -> Accept & Confirm -> 
     quote_paise: 1500000,
     fee_paise: 45000,
     provider_net_paise: 1455000,
-    payment_status: 'beta_test',
+    payment_status: 'cod_pending',
     checklist: [],
     events: [],
     review: null,
     created_at: '2026-11-27T00:00:00.000Z',
+    ...overrides,
   };
+}
+
+test('5-stage rental booking lifecycle transitions from Request -> Accept & Confirm -> Delivered -> In Progress -> Completion', () => {
+  const initial = buildSampleBooking();
+  assert.equal(isBookingLockingDates(initial), false);
 
   // 1. Provider accepts & confirms
   const step1 = applyBookingAction(initial, 'accept_confirm', {
@@ -126,13 +202,16 @@ test('5-stage booking lifecycle transitions from Request -> Accept & Confirm -> 
   });
   assert.equal(step1.status, 'accepted_confirmed');
   assert.equal(step1.quote_paise, 1500000);
+  assert.equal(isBookingLockingDates(step1), true);
 
   // 2. Provider updates to Delivered
   const step2 = applyBookingAction(step1, 'deliver', {
     actorRole: 'provider',
-    note: 'Kit dispatched',
+    dispatchNote: 'Handed over with 3 batteries',
   });
   assert.equal(step2.status, 'delivered');
+  assert.equal(step2.payment_status, 'cod_collected');
+  assert.equal(step2.dispatch_note, 'Handed over with 3 batteries');
   assert.equal(BOOKING_STATUS_LABELS[step2.status], 'Delivered');
 
   // 3. Provider updates to In Progress (date running)
@@ -149,6 +228,74 @@ test('5-stage booking lifecycle transitions from Request -> Accept & Confirm -> 
   });
   assert.equal(step4.status, 'completed');
   assert.equal(step4.events.length, 4);
+});
+
+test('2-stage equipment purchase COD lifecycle uses Book Request -> Delivered only and never locks calendar dates', () => {
+  assert.deepEqual(getStagesForOrderType('purchase'), ['requested', 'delivered']);
+  assert.equal(getStatusLabel('requested', 'purchase'), 'Book Request');
+  assert.equal(getStatusLabel('delivered', 'purchase'), 'Delivered');
+
+  const purchaseOrder = buildSampleBooking({
+    id: 'po-test',
+    order_type: 'purchase',
+    listing_kind: 'equipment_sale',
+    start_date: '',
+    end_date: '',
+    days_count: 1,
+    shipping_address: 'Studio 12, Andheri West, Mumbai',
+  });
+
+  // accept_confirm is invalid for purchases
+  assert.throws(() =>
+    applyBookingAction(purchaseOrder, 'accept_confirm', {
+      actorRole: 'provider',
+      quoteRupees: 1450000,
+    })
+  );
+
+  const delivered = applyBookingAction(purchaseOrder, 'deliver', {
+    actorRole: 'provider',
+    dispatchNote: 'Delivered & COD settled',
+  });
+  assert.equal(delivered.status, 'delivered');
+  assert.equal(delivered.payment_status, 'cod_collected');
+  assert.equal(isBookingLockingDates(delivered), false);
+});
+
+test('reconcileBookingLifecycleByDate auto-progresses during shoot dates and auto-completes after end_date', () => {
+  const deliveredRental = buildSampleBooking({
+    status: 'delivered',
+    start_date: '2027-01-10',
+    end_date: '2027-01-12',
+    days_count: 3,
+  });
+
+  // Before shoot dates: stays delivered
+  const before = reconcileBookingLifecycleByDate(deliveredRental, '2027-01-09');
+  assert.equal(before.changed, false);
+  assert.equal(before.updated.status, 'delivered');
+
+  // During shoot dates: auto-transitions to in_progress
+  const during = reconcileBookingLifecycleByDate(deliveredRental, '2027-01-10');
+  assert.equal(during.changed, true);
+  assert.equal(during.updated.status, 'in_progress');
+
+  // After end_date: auto-transitions to completed with COD collected
+  const after = reconcileBookingLifecycleByDate(during.updated, '2027-01-13');
+  assert.equal(after.changed, true);
+  assert.equal(after.updated.status, 'completed');
+  assert.equal(after.updated.payment_status, 'cod_collected');
+
+  // Purchases are never altered by schedule reconciliation
+  const purchaseOrder = buildSampleBooking({
+    order_type: 'purchase',
+    listing_kind: 'equipment_sale',
+    status: 'delivered',
+    start_date: '',
+    end_date: '',
+  });
+  const purchaseCheck = reconcileBookingLifecycleByDate(purchaseOrder, '2027-01-13');
+  assert.equal(purchaseCheck.changed, false);
 });
 
 test('filterAndSortListings filters by city, query, and availability window', () => {

@@ -5,6 +5,10 @@ import {
   getKindLabel,
 } from './taxonomy';
 
+export type OrderType = 'rental' | 'purchase';
+export type PaymentMethod = 'cash_on_delivery';
+export type FulfillmentMode = 'pickup' | 'delivery';
+
 export type BookingStatus =
   | 'requested'
   | 'accepted_confirmed'
@@ -28,6 +32,8 @@ export const BOOKING_STAGES: BookingStatus[] = [
   'completed',
 ];
 
+export const PURCHASE_STAGES: BookingStatus[] = ['requested', 'delivered'];
+
 export const BOOKING_STATUS_LABELS: Record<BookingStatus, string> = {
   requested: 'Request',
   accepted_confirmed: 'Accept & Confirm',
@@ -37,12 +43,40 @@ export const BOOKING_STATUS_LABELS: Record<BookingStatus, string> = {
   cancelled: 'Cancelled',
 };
 
+export const PURCHASE_STATUS_LABELS: Record<BookingStatus, string> = {
+  requested: 'Book Request',
+  accepted_confirmed: 'Book Request',
+  delivered: 'Delivered',
+  in_progress: 'Delivered',
+  completed: 'Delivered',
+  cancelled: 'Cancelled',
+};
+
+export function getStatusLabel(
+  status: BookingStatus,
+  orderType: OrderType = 'rental'
+): string {
+  if (orderType === 'purchase') {
+    return PURCHASE_STATUS_LABELS[status] || status;
+  }
+  return BOOKING_STATUS_LABELS[status] || status;
+}
+
+export function getStagesForOrderType(
+  orderType: OrderType = 'rental'
+): BookingStatus[] {
+  return orderType === 'purchase' ? PURCHASE_STAGES : BOOKING_STAGES;
+}
+
 export type AvailabilityMode = 'always' | 'until_date';
+
+export const MAX_LISTING_PHOTOS = 4;
 
 export interface ListingMediaItem {
   id: string;
   kind: 'photo' | 'video';
   url: string;
+  public_id?: string | null;
   caption?: string;
 }
 
@@ -85,7 +119,7 @@ export interface BookingChecklistItem {
 
 export interface BookingTimelineEvent {
   to: BookingStatus;
-  by_role: 'customer' | 'provider';
+  by_role: 'customer' | 'provider' | 'system';
   by_name: string;
   at: string;
   note?: string | null;
@@ -99,6 +133,11 @@ export interface BookingReview {
 
 export interface BookingRecord {
   id: string;
+  order_type: OrderType;
+  payment_method: PaymentMethod;
+  fulfillment_mode: FulfillmentMode;
+  shipping_address: string | null;
+  dispatch_note: string | null;
   listing_id: string;
   listing_title: string;
   listing_kind: ListingKind;
@@ -115,7 +154,7 @@ export interface BookingRecord {
   quote_paise: number | null;
   fee_paise: number | null;
   provider_net_paise: number | null;
-  payment_status: 'beta_test' | 'paid';
+  payment_status: 'cod_pending' | 'cod_collected';
   checklist: BookingChecklistItem[];
   events: BookingTimelineEvent[];
   review: BookingReview | null;
@@ -134,6 +173,7 @@ export interface NewListingInput {
   active?: boolean;
   specs?: string[];
   cover_url?: string | null;
+  media?: ListingMediaItem[];
   owner_id?: string;
   owner_slug?: string;
   owner_name?: string;
@@ -141,6 +181,86 @@ export interface NewListingInput {
   availability_mode?: AvailabilityMode;
   available_until?: string | null;
   blocked_dates?: string[];
+}
+
+export function isSafeMediaSource(src: string): boolean {
+  const trimmed = src.trim();
+  if (!trimmed || trimmed.length > 500) return false;
+  const lower = trimmed.toLowerCase();
+  if (
+    lower.startsWith('javascript:') ||
+    lower.startsWith('data:') ||
+    lower.startsWith('vbscript:') ||
+    trimmed.includes('..') ||
+    /\s/.test(trimmed)
+  ) {
+    return false;
+  }
+  if (lower.startsWith('https://')) {
+    return true;
+  }
+  // Allow valid Cloudinary public_id (e.g. "cld-sample-5" or "sethouse/listings/abc_1")
+  return /^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(trimmed);
+}
+
+export function normalizeListingMedia(
+  media: ListingMediaItem[] | undefined,
+  coverUrl: string | null | undefined,
+  listingId: string,
+  title: string
+): { media: ListingMediaItem[]; cover_url: string | null } {
+  const safeItems: ListingMediaItem[] = [];
+  const seen = new Set<string>();
+
+  if (Array.isArray(media)) {
+    for (let i = 0; i < media.length; i++) {
+      const item = media[i];
+      if (!item || typeof item.url !== 'string') continue;
+      const trimmedUrl = item.url.trim();
+      if (!isSafeMediaSource(trimmedUrl) || seen.has(trimmedUrl)) continue;
+      seen.add(trimmedUrl);
+      safeItems.push({
+        id:
+          typeof item.id === 'string' && item.id.trim()
+            ? item.id.trim()
+            : `${listingId}-m${safeItems.length + 1}`,
+        kind: item.kind === 'video' ? 'video' : 'photo',
+        url: trimmedUrl,
+        public_id:
+          typeof item.public_id === 'string' && item.public_id.trim()
+            ? item.public_id.trim()
+            : !trimmedUrl.startsWith('http')
+              ? trimmedUrl
+              : null,
+        caption:
+          typeof item.caption === 'string' && item.caption.trim()
+            ? item.caption.trim()
+            : title.trim(),
+      });
+      if (safeItems.length >= MAX_LISTING_PHOTOS) break;
+    }
+  }
+
+  if (
+    safeItems.length === 0 &&
+    typeof coverUrl === 'string' &&
+    coverUrl.trim() &&
+    isSafeMediaSource(coverUrl.trim())
+  ) {
+    const trimmed = coverUrl.trim();
+    safeItems.push({
+      id: `${listingId}-m1`,
+      kind: 'photo',
+      url: trimmed,
+      public_id: !trimmed.startsWith('http') ? trimmed : null,
+      caption: title.trim(),
+    });
+  }
+
+  return {
+    media: safeItems.slice(0, MAX_LISTING_PHOTOS),
+    cover_url: safeItems[0]?.url || null,
+  };
 }
 
 export interface ListingFilterParams {
@@ -154,6 +274,12 @@ export interface ListingFilterParams {
   verified_only?: boolean;
   condition?: string;
   available_from?: string;
+}
+
+export function toLocalISODate(d: Date = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
 }
 
 export function slugifyOwner(name: string): string {
@@ -193,6 +319,7 @@ export function calculateDaysBetween(
 }
 
 export function expandDateRange(startDate: string, endDate: string): string[] {
+  if (!startDate) return [];
   const days = calculateDaysBetween(startDate, endDate);
   const start = new Date(startDate + 'T00:00:00Z');
   if (isNaN(start.getTime())) return [];
@@ -248,14 +375,15 @@ export function validateListingInput(input: Partial<NewListingInput>): {
   if (!input.category) {
     return { valid: false, error: 'Please choose a category.' };
   }
-  const title = (input.title || '').trim();
+  const title = typeof input.title === 'string' ? input.title.trim() : '';
   if (title.length < 4) {
     return { valid: false, error: 'Title must be at least 4 characters.' };
   }
   if (title.length > 160) {
     return { valid: false, error: 'Title cannot exceed 160 characters.' };
   }
-  const description = (input.description || '').trim();
+  const description =
+    typeof input.description === 'string' ? input.description.trim() : '';
   if (description.length < 10) {
     return {
       valid: false,
@@ -263,7 +391,7 @@ export function validateListingInput(input: Partial<NewListingInput>): {
         'Description must be at least 10 characters with kit or service details.',
     };
   }
-  const city = (input.city || '').trim();
+  const city = typeof input.city === 'string' ? input.city.trim() : '';
   if (!city) {
     return { valid: false, error: 'Please enter a city.' };
   }
@@ -281,6 +409,7 @@ export function validateListingInput(input: Partial<NewListingInput>): {
     };
   }
   if (
+    input.kind !== 'equipment_sale' &&
     input.availability_mode === 'until_date' &&
     (!input.available_until || !input.available_until.trim())
   ) {
@@ -289,24 +418,68 @@ export function validateListingInput(input: Partial<NewListingInput>): {
       error: 'Please pick an Available Till date or choose All the Time.',
     };
   }
+  if (Array.isArray(input.media)) {
+    const photoCount = input.media.filter((m) => m && m.kind !== 'video').length;
+    if (photoCount > MAX_LISTING_PHOTOS) {
+      return {
+        valid: false,
+        error: `At most ${MAX_LISTING_PHOTOS} photos are allowed per listing.`,
+      };
+    }
+    const invalidPhoto = input.media.find(
+      (m) => !m || typeof m.url !== 'string' || !isSafeMediaSource(m.url)
+    );
+    if (invalidPhoto) {
+      return {
+        valid: false,
+        error: 'Each photo must be a valid Cloudinary Public ID or HTTPS URL.',
+      };
+    }
+  }
+  if (
+    typeof input.cover_url === 'string' &&
+    input.cover_url.trim() &&
+    !isSafeMediaSource(input.cover_url)
+  ) {
+    return {
+      valid: false,
+      error: 'Cover image must be a valid Cloudinary Public ID or HTTPS URL.',
+    };
+  }
   return { valid: true };
 }
 
 /**
- * Returns available actions for a booking.
- * - On the Provider's listing page (role === 'provider'):
- *   requested -> accept_confirm ("Accept & Confirm"), cancel ("Decline")
- *   accepted_confirmed -> deliver ("Mark as Delivered"), cancel ("Cancel")
+ * Returns available actions for a booking or purchase order.
+ * - For Equipment Purchases (`orderType === 'purchase'`):
+ *   requested (Book Request) -> deliver ("Mark Delivered (COD Collected & Sold)") or cancel
+ * - For Rentals / Crew / Studios (`orderType === 'rental'`):
+ *   requested -> accept_confirm ("Accept & Confirm"), cancel ("Decline Request")
+ *   accepted_confirmed -> deliver ("Update to Delivered"), cancel ("Cancel Booking")
  *   delivered -> start_in_progress ("Mark In Progress (Date Running)")
  *   in_progress -> complete ("Mark Completion (Date Ended)")
- * - On the Hirer's booking page (role === 'customer'):
- *   requested -> cancel ("Cancel Request")
- *   in_progress -> complete ("Mark Completion")
  */
 export function getAvailableBookingActions(
   status: BookingStatus,
-  role: 'customer' | 'provider'
+  role: 'customer' | 'provider',
+  orderType: OrderType = 'rental'
 ): Array<{ action: BookingActionType; label: string; destructive?: boolean }> {
+  if (orderType === 'purchase') {
+    if (status === 'requested') {
+      if (role === 'provider') {
+        return [
+          {
+            action: 'deliver',
+            label: 'Mark Delivered (COD Collected & Sold)',
+          },
+          { action: 'cancel', label: 'Decline Request', destructive: true },
+        ];
+      }
+      return [{ action: 'cancel', label: 'Cancel Request', destructive: true }];
+    }
+    return [];
+  }
+
   const map: Record<
     BookingStatus,
     Record<
@@ -334,7 +507,10 @@ export function getAvailableBookingActions(
     },
     delivered: {
       provider: [
-        { action: 'start_in_progress', label: 'Mark In Progress (Date Running)' },
+        {
+          action: 'start_in_progress',
+          label: 'Mark In Progress (Date Running)',
+        },
       ],
       customer: [],
     },
@@ -342,9 +518,7 @@ export function getAvailableBookingActions(
       provider: [
         { action: 'complete', label: 'Mark Completion (Date Ended)' },
       ],
-      customer: [
-        { action: 'complete', label: 'Mark Completion' },
-      ],
+      customer: [{ action: 'complete', label: 'Mark Completion' }],
     },
     completed: {
       provider: [],
@@ -365,14 +539,19 @@ export function applyBookingAction(
   payload: {
     quoteRupees?: number | null;
     note?: string | null;
+    dispatchNote?: string | null;
     actorRole?: 'customer' | 'provider';
   }
 ): BookingRecord {
   const role = payload.actorRole || 'provider';
-  const allowed = getAvailableBookingActions(booking.status, role);
+  const orderType: OrderType =
+    booking.order_type ||
+    (booking.listing_kind === 'equipment_sale' ? 'purchase' : 'rental');
+
+  const allowed = getAvailableBookingActions(booking.status, role, orderType);
   if (!allowed.some((a) => a.action === action)) {
     throw new Error(
-      `Action "${action}" is not allowed when booking status is "${BOOKING_STATUS_LABELS[booking.status]}".`
+      `Action "${action}" is not allowed when status is "${getStatusLabel(booking.status, orderType)}".`
     );
   }
 
@@ -380,6 +559,12 @@ export function applyBookingAction(
   let quote_paise = booking.quote_paise;
   let fee_paise = booking.fee_paise;
   let provider_net_paise = booking.provider_net_paise;
+  let payment_status = booking.payment_status;
+  let dispatch_note = booking.dispatch_note;
+
+  if (payload.dispatchNote && payload.dispatchNote.trim()) {
+    dispatch_note = payload.dispatchNote.trim();
+  }
 
   if (action === 'accept_confirm') {
     const rupees =
@@ -398,10 +583,12 @@ export function applyBookingAction(
     nextStatus = 'accepted_confirmed';
   } else if (action === 'deliver') {
     nextStatus = 'delivered';
+    payment_status = 'cod_collected';
   } else if (action === 'start_in_progress') {
     nextStatus = 'in_progress';
   } else if (action === 'complete') {
     nextStatus = 'completed';
+    payment_status = 'cod_collected';
   } else if (action === 'cancel') {
     nextStatus = 'cancelled';
   }
@@ -409,12 +596,19 @@ export function applyBookingAction(
   const actorName =
     role === 'provider' ? booking.provider_name : booking.customer_name;
 
+  const defaultNote =
+    action === 'deliver' && orderType === 'purchase'
+      ? 'Equipment delivered and Cash on Delivery settled. Listing automatically removed.'
+      : action === 'deliver'
+        ? 'Handed over / delivered. Cash on Delivery settled on handover.'
+        : null;
+
   const newEvent: BookingTimelineEvent = {
     to: nextStatus,
     by_role: role,
     by_name: actorName,
     at: new Date().toISOString(),
-    note: payload.note || null,
+    note: payload.note?.trim() || payload.dispatchNote?.trim() || defaultNote,
   };
 
   return {
@@ -423,16 +617,102 @@ export function applyBookingAction(
     quote_paise,
     fee_paise,
     provider_net_paise,
+    payment_status,
+    dispatch_note,
     events: [...booking.events, newEvent],
   };
 }
 
-export function isBookingLockingDates(status: BookingStatus): boolean {
+/**
+ * Automatically transitions rental bookings based on the shoot schedule dates:
+ * - If a rental is `delivered` and `today >= start_date && today <= end_date` -> `in_progress`
+ * - If a rental is `delivered` or `in_progress` and `today > end_date` -> `completed`
+ */
+export function reconcileBookingLifecycleByDate(
+  booking: BookingRecord,
+  todayStr: string = toLocalISODate()
+): { updated: BookingRecord; changed: boolean } {
+  const orderType: OrderType =
+    booking.order_type ||
+    (booking.listing_kind === 'equipment_sale' ? 'purchase' : 'rental');
+
+  if (orderType !== 'rental' || !booking.start_date) {
+    return { updated: booking, changed: false };
+  }
+
+  const endDate = booking.end_date || booking.start_date;
+
+  if (
+    (booking.status === 'delivered' || booking.status === 'in_progress') &&
+    todayStr > endDate
+  ) {
+    const events = [...booking.events];
+    if (booking.status === 'delivered') {
+      events.push({
+        to: 'in_progress',
+        by_role: 'system',
+        by_name: 'SetHouse Schedule Sync',
+        at: new Date().toISOString(),
+        note: `Shoot dates active (${booking.start_date} – ${endDate}).`,
+      });
+    }
+    events.push({
+      to: 'completed',
+      by_role: 'system',
+      by_name: 'SetHouse Schedule Sync',
+      at: new Date().toISOString(),
+      note: `Shoot period ended after ${endDate}. Automatically marked Completed.`,
+    });
+    return {
+      updated: {
+        ...booking,
+        status: 'completed',
+        payment_status: 'cod_collected',
+        events,
+      },
+      changed: true,
+    };
+  }
+
+  if (
+    booking.status === 'delivered' &&
+    todayStr >= booking.start_date &&
+    todayStr <= endDate
+  ) {
+    return {
+      updated: {
+        ...booking,
+        status: 'in_progress',
+        events: [
+          ...booking.events,
+          {
+            to: 'in_progress',
+            by_role: 'system',
+            by_name: 'SetHouse Schedule Sync',
+            at: new Date().toISOString(),
+            note: `Shoot date running (${booking.start_date} – ${endDate}). Automatically moved to In Progress.`,
+          },
+        ],
+      },
+      changed: true,
+    };
+  }
+
+  return { updated: booking, changed: false };
+}
+
+export function isBookingLockingDates(booking: BookingRecord): boolean {
+  if (
+    booking.order_type === 'purchase' ||
+    booking.listing_kind === 'equipment_sale'
+  ) {
+    return false;
+  }
   return (
-    status === 'accepted_confirmed' ||
-    status === 'delivered' ||
-    status === 'in_progress' ||
-    status === 'completed'
+    booking.status === 'accepted_confirmed' ||
+    booking.status === 'delivered' ||
+    booking.status === 'in_progress' ||
+    booking.status === 'completed'
   );
 }
 
@@ -503,7 +783,9 @@ export function filterAndSortListings(
   if (filters.available_from) {
     const targetDate = filters.available_from;
     result = result.filter((item) =>
-      isDateAvailableForListing(targetDate, item)
+      item.kind === 'equipment_sale'
+        ? true
+        : isDateAvailableForListing(targetDate, item)
     );
   }
 
@@ -536,7 +818,26 @@ export function filterAndSortListings(
 export function buildDefaultChecklist(
   kind: ListingKind
 ): BookingChecklistItem[] {
-  if (kind === 'equipment_hire' || kind === 'equipment_sale') {
+  if (kind === 'equipment_sale') {
+    return [
+      {
+        item: 'Optics, sensor & physical condition inspected before dispatch',
+        stage: 'requested',
+        done: false,
+      },
+      {
+        item: 'Original flight case, serial invoice & accessories packed',
+        stage: 'requested',
+        done: false,
+      },
+      {
+        item: 'Delivered to buyer & Cash on Delivery (COD) settled',
+        stage: 'delivered',
+        done: false,
+      },
+    ];
+  }
+  if (kind === 'equipment_hire') {
     return [
       {
         item: 'Pre-dispatch sensor, optics & battery check completed',
@@ -607,8 +908,11 @@ export function createListingRecordFromInput(
 
   const ownerName = input.owner_name || 'KinoGrip Studios Andheri';
   const ownerSlug = input.owner_slug || slugifyOwner(ownerName);
+  const isSale = kind === 'equipment_sale';
   const availabilityMode: AvailabilityMode =
-    input.availability_mode === 'until_date' ? 'until_date' : 'always';
+    !isSale && input.availability_mode === 'until_date'
+      ? 'until_date'
+      : 'always';
 
   return {
     id,
@@ -620,8 +924,8 @@ export function createListingRecordFromInput(
     description: input.description.trim(),
     city: input.city.trim(),
     price_paise,
-    price_unit: kind === 'equipment_sale' ? 'item' : input.price_unit || 'day',
-    condition: kind === 'equipment_sale' ? input.condition || 'used' : null,
+    price_unit: isSale ? 'item' : input.price_unit || 'day',
+    condition: isSale ? input.condition || 'used' : null,
     active: input.active ?? true,
     verified_until: input.verified !== false ? '2027-06-30' : null,
     owner_id: input.owner_id || 'demo-vendor-1',
@@ -630,31 +934,29 @@ export function createListingRecordFromInput(
     owner_role: getKindLabel(kind),
     rating: 4.9,
     review_count: 14,
-    cover_url: input.cover_url || null,
-    media: input.cover_url
-      ? [
-          {
-            id: `${id}-m1`,
-            kind: 'photo',
-            url: input.cover_url,
-            caption: input.title.trim(),
-          },
-        ]
-      : [],
+    ...normalizeListingMedia(
+      input.media,
+      input.cover_url,
+      id,
+      input.title.trim()
+    ),
     specs:
       input.specs && input.specs.length > 0
         ? input.specs
         : [
-            'Same-day pickup & dispatch',
+            isSale
+              ? 'Cash on Delivery & physical inspection included'
+              : 'Same-day pickup & dispatch',
             'SetHouse Verified partner',
             'GST invoice available',
           ],
     availability_mode: availabilityMode,
     available_until:
-      availabilityMode === 'until_date' && input.available_until
+      !isSale && availabilityMode === 'until_date' && input.available_until
         ? input.available_until
         : null,
-    blocked_dates: input.blocked_dates ? [...input.blocked_dates].sort() : [],
+    blocked_dates:
+      !isSale && input.blocked_dates ? [...input.blocked_dates].sort() : [],
     booked_dates: [],
     distance_km: 3.4,
     created_at: new Date().toISOString(),

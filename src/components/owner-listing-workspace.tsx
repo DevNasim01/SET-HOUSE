@@ -16,6 +16,9 @@ import {
   Trash2,
   Truck,
   PlayCircle,
+  Banknote,
+  PackageCheck,
+  Pencil,
   X,
 } from 'lucide-react';
 import {
@@ -23,9 +26,10 @@ import {
   BookingRecord,
   BookingActionType,
   AvailabilityMode,
-  BOOKING_STAGES,
-  BOOKING_STATUS_LABELS,
+  getStagesForOrderType,
+  getStatusLabel,
   formatINR,
+  toLocalISODate,
 } from '@/lib/rules';
 import { PRICE_UNIT_LABELS } from '@/lib/taxonomy';
 import { ListingCoverVisual } from '@/components/listing-card';
@@ -56,6 +60,15 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
   const [error, setError] = useState<string>('');
 
   const [busyBookingId, setBusyBookingId] = useState<string | null>(null);
+  const [dispatchNotes, setDispatchNotes] = useState<Record<string, string>>(
+    {}
+  );
+  const [soldOrderInfo, setSoldOrderInfo] = useState<{
+    orderId: string;
+    buyerName: string;
+    title: string;
+  } | null>(null);
+
   const [savingWindow, setSavingWindow] = useState<boolean>(false);
   const [confirmDelete, setConfirmDelete] = useState<boolean>(false);
   const [deleting, setDeleting] = useState<boolean>(false);
@@ -118,7 +131,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
       (() => {
         const d = new Date();
         d.setDate(d.getDate() + 90);
-        return d.toISOString().slice(0, 10);
+        return toLocalISODate(d);
       })();
 
     setSavingWindow(true);
@@ -158,8 +171,12 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
         booking.quote_paise !== null
           ? Math.round(booking.quote_paise / 100)
           : listing?.price_paise
-            ? Math.round((listing.price_paise * booking.days_count) / 100)
+            ? booking.order_type === 'purchase'
+              ? Math.round(listing.price_paise / 100)
+              : Math.round((listing.price_paise * booking.days_count) / 100)
             : 15000;
+
+      const dispatchNote = dispatchNotes[booking.id]?.trim() || undefined;
 
       const res = await fetch(`/api/bookings/${booking.id}`, {
         method: 'POST',
@@ -167,12 +184,25 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
         body: JSON.stringify({
           action,
           quote_rupees: quoteRupees,
+          dispatch_note: dispatchNote,
           actor_role: 'provider',
         }),
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || 'Failed to update booking');
+        throw new Error(data.detail || 'Failed to update order');
+      }
+
+      if (data.listingAutoRemoved) {
+        setSoldOrderInfo({
+          orderId: data.id,
+          buyerName: data.customer_name,
+          title: listing?.title || data.listing_title,
+        });
+        toast(
+          `Order #${booking.id} Delivered & COD settled! Listing has been automatically removed.`
+        );
+        return;
       }
 
       setBookings((prev) =>
@@ -182,13 +212,17 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
         setListing(data.listing);
       }
 
+      const orderType =
+        data.order_type ||
+        (listing?.kind === 'equipment_sale' ? 'purchase' : 'rental');
+
       if (action === 'accept_confirm') {
         toast(
           `Confirmed booking #${booking.id}! Calendar updated with booked dates (${booking.start_date} to ${booking.end_date}).`
         );
       } else {
         toast(
-          `Booking #${booking.id} updated to "${BOOKING_STATUS_LABELS[data.status as keyof typeof BOOKING_STATUS_LABELS]}"`
+          `Order #${booking.id} updated to "${getStatusLabel(data.status, orderType)}"`
         );
       }
     } catch (err) {
@@ -221,6 +255,38 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
     }
   }
 
+  if (soldOrderInfo) {
+    return (
+      <Card className="mx-auto max-w-xl p-8 text-center space-y-5 border-emerald-500/40">
+        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-500/20 text-emerald-400">
+          <PackageCheck className="h-6 w-6" />
+        </div>
+        <div className="space-y-2">
+          <h1 className="text-xl font-extrabold text-white">
+            Equipment Delivered & Sold — Listing Automatically Removed
+          </h1>
+          <p className="text-sm text-slate-300 leading-relaxed">
+            <strong>{soldOrderInfo.title}</strong> was marked{' '}
+            <strong className="text-emerald-400">Delivered</strong> to{' '}
+            <strong>{soldOrderInfo.buyerName}</strong> with Cash on Delivery
+            settled. The listing has been automatically removed from the
+            marketplace.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+          <Link href={`/bookings/${soldOrderInfo.orderId}`}>
+            <Button variant="teal">
+              View Completed Order #{soldOrderInfo.orderId}
+            </Button>
+          </Link>
+          <Link href="/account">
+            <Button variant="outline">Back to My Account</Button>
+          </Link>
+        </div>
+      </Card>
+    );
+  }
+
   if (loading) {
     return (
       <div className="space-y-6">
@@ -239,7 +305,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
       <Card className="mx-auto max-w-lg p-10 text-center space-y-4">
         <h1 className="text-xl font-bold text-white">Listing not found</h1>
         <p className="text-sm text-slate-400">
-          {error || 'This listing may have already been removed.'}
+          {error || 'This listing may have already been sold or removed.'}
         </p>
         <Link href="/account">
           <Button>Back to My Account</Button>
@@ -248,6 +314,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
     );
   }
 
+  const isPurchaseListing = listing.kind === 'equipment_sale';
   const pendingRequestsCount = bookings.filter(
     (b) => b.status === 'requested'
   ).length;
@@ -265,6 +332,13 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
         </Link>
 
         <div className="flex flex-wrap items-center gap-2">
+          <Link href={`/listings/${listing.id}/edit`}>
+            <Button variant="secondary" size="sm">
+              <Pencil className="h-3.5 w-3.5" />
+              Edit Photos & Details
+            </Button>
+          </Link>
+
           <Link href={`/listing/${listing.id}`}>
             <Button variant="outline" size="sm">
               Public Explore View
@@ -357,21 +431,28 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
             </div>
             {listing.price_paise !== null && (
               <div className="text-xs text-slate-400">
-                {PRICE_UNIT_LABELS[listing.price_unit]}
+                {isPurchaseListing
+                  ? 'Direct Purchase · COD'
+                  : PRICE_UNIT_LABELS[listing.price_unit]}
               </div>
             )}
           </div>
         </div>
       </Card>
 
-      {/* Main Two-Column Owner Workspace: 1) Booking Requests & Status Pipeline, 2) Availability Calendar */}
+      {/* Main Workspace: Purchase Fulfillment (No Calendar) OR Rental Bookings + Calendar */}
       <div className="grid gap-8 lg:grid-cols-12">
-        {/* Left 6 Cols: Incoming Booking Requests & Lifecycle Controls */}
-        <section className="space-y-4 lg:col-span-6">
+        <section
+          className={`space-y-4 ${
+            isPurchaseListing ? 'lg:col-span-8' : 'lg:col-span-6'
+          }`}
+        >
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
-                Booking Requests for This Listing
+                {isPurchaseListing
+                  ? 'Equipment Purchase Requests (COD)'
+                  : 'Booking Requests for This Listing'}
                 {pendingRequestsCount > 0 && (
                   <span className="rounded-md bg-amber-500 px-2 py-0.5 text-xs font-extrabold text-[#0A0D12]">
                     {pendingRequestsCount} Pending
@@ -379,8 +460,9 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                 )}
               </h2>
               <p className="text-xs text-slate-400">
-                Accept & confirm requests to automatically mark those dates as
-                Booked on the calendar, and update delivery & completion stages.
+                {isPurchaseListing
+                  ? 'All equipment sales use Cash on Delivery. Mark a Book Request as Delivered after physical handover to settle payment and auto-remove this listing.'
+                  : 'Accept & confirm requests to lock dates on the calendar, enter dispatch notes for delivery, and track auto-completion after shoot dates end.'}
               </p>
             </div>
           </div>
@@ -389,17 +471,23 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
             <Card className="p-8 text-center space-y-2">
               <Clock className="mx-auto h-8 w-8 text-slate-500" />
               <h3 className="text-sm font-bold text-white">
-                No booking requests for this listing yet
+                {isPurchaseListing
+                  ? 'No purchase requests for this equipment yet'
+                  : 'No booking requests for this listing yet'}
               </h3>
               <p className="text-xs text-slate-400">
-                When hirers request dates on this listing from Explore, their
-                requests will appear right here for you to confirm.
+                {isPurchaseListing
+                  ? 'When buyers place a Book Request (COD) from Explore, their delivery address and order details will appear here.'
+                  : 'When hirers request dates on this listing from Explore, their requests will appear right here for you to confirm.'}
               </p>
             </Card>
           ) : (
             <div className="space-y-4">
               {bookings.map((b) => {
-                const stageIdx = BOOKING_STAGES.indexOf(b.status);
+                const orderType =
+                  b.order_type || (isPurchaseListing ? 'purchase' : 'rental');
+                const stages = getStagesForOrderType(orderType);
+                const stageIdx = stages.indexOf(b.status);
 
                 return (
                   <motion.div
@@ -423,20 +511,47 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                                   : 'text-emerald-400'
                             }`}
                           >
-                            {BOOKING_STATUS_LABELS[b.status]}
+                            {getStatusLabel(b.status, orderType)}
+                          </span>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                            <Banknote className="h-3 w-3" />
+                            {b.payment_status === 'cod_collected'
+                              ? 'COD Collected'
+                              : 'Cash on Delivery'}
                           </span>
                         </div>
                         <h3 className="text-base font-bold text-white">
-                          Hirer: {b.customer_name}
+                          {orderType === 'purchase' ? 'Buyer' : 'Hirer'}:{' '}
+                          {b.customer_name}
                         </h3>
-                        <p className="font-mono text-xs text-amber-300 tabular-nums">
-                          Shoot Dates: {formatDateReadable(b.start_date)}
-                          {b.end_date !== b.start_date
-                            ? ` → ${formatDateReadable(b.end_date)}`
-                            : ''}{' '}
-                          ({b.days_count}{' '}
-                          {b.days_count === 1 ? 'day' : 'days'})
-                        </p>
+                        {orderType === 'purchase' ? (
+                          <p className="text-xs text-amber-300">
+                            Ship To:{' '}
+                            <span className="text-slate-200">
+                              {b.shipping_address || b.listing_city}
+                            </span>
+                          </p>
+                        ) : (
+                          <div className="space-y-0.5">
+                            <p className="font-mono text-xs text-amber-300 tabular-nums">
+                              Shoot Dates: {formatDateReadable(b.start_date)}
+                              {b.end_date !== b.start_date
+                                ? ` → ${formatDateReadable(b.end_date)}`
+                                : ''}{' '}
+                              ({b.days_count}{' '}
+                              {b.days_count === 1 ? 'day' : 'days'})
+                            </p>
+                            <p className="text-xs text-slate-400">
+                              Handover:{' '}
+                              <span className="text-slate-200">
+                                {b.fulfillment_mode === 'pickup'
+                                  ? 'Studio Pickup'
+                                  : `Delivery to ${b.shipping_address || b.listing_city}`}
+                              </span>
+                            </p>
+                          </div>
+                        )}
                       </div>
 
                       <div className="text-right">
@@ -447,7 +562,9 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                           href={`/bookings/${b.id}`}
                           className="text-xs text-slate-400 hover:text-amber-400 underline"
                         >
-                          Booking details
+                          {orderType === 'purchase'
+                            ? 'Order details'
+                            : 'Booking details'}
                         </Link>
                       </div>
                     </div>
@@ -456,10 +573,22 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                       {b.brief}
                     </p>
 
-                    {/* 5-Stage Simplified Status Progress Bar */}
+                    {b.dispatch_note && (
+                      <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
+                        <strong>Dispatch Note:</strong> {b.dispatch_note}
+                      </div>
+                    )}
+
+                    {/* Stage Progress Bar (2 stages for Purchase, 5 stages for Rental) */}
                     {b.status !== 'cancelled' && (
-                      <ol className="grid grid-cols-5 gap-1.5 pt-1">
-                        {BOOKING_STAGES.map((st, idx) => {
+                      <ol
+                        className={`grid gap-1.5 pt-1 ${
+                          orderType === 'purchase'
+                            ? 'grid-cols-2'
+                            : 'grid-cols-5'
+                        }`}
+                      >
+                        {stages.map((st, idx) => {
                           const reached = idx <= stageIdx;
                           const isCurrent = idx === stageIdx;
                           return (
@@ -478,7 +607,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                                       : 'text-slate-500'
                                 }`}
                               >
-                                {BOOKING_STATUS_LABELS[st]}
+                                {getStatusLabel(st, orderType)}
                               </div>
                             </li>
                           );
@@ -486,100 +615,188 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                       </ol>
                     )}
 
+                    {/* Optional Dispatch / Shipping Note Input before Delivery */}
+                    {((orderType === 'purchase' && b.status === 'requested') ||
+                      (orderType === 'rental' &&
+                        b.status === 'accepted_confirmed')) && (
+                      <div className="space-y-1.5">
+                        <label
+                          htmlFor={`dispatch-${b.id}`}
+                          className="block text-[11px] font-semibold text-slate-400"
+                        >
+                          Dispatch / Courier / Serial Verification Note (Optional)
+                        </label>
+                        <Input
+                          id={`dispatch-${b.id}`}
+                          placeholder={
+                            orderType === 'purchase'
+                              ? 'e.g. Dispatched via Studio Courier · Serial verified & COD invoice enclosed'
+                              : 'e.g. Flight case packed · Driver Rahul (+91-98xxx) arriving at 6:30 AM'
+                          }
+                          value={dispatchNotes[b.id] || ''}
+                          onChange={(e) =>
+                            setDispatchNotes((prev) => ({
+                              ...prev,
+                              [b.id]: e.target.value,
+                            }))
+                          }
+                        />
+                      </div>
+                    )}
+
                     {/* Provider Action Buttons for Each Stage */}
                     <div className="flex flex-wrap items-center gap-2 border-t border-[#1E2633] pt-3">
-                      {b.status === 'requested' && (
+                      {orderType === 'purchase' ? (
                         <>
-                          <Button
-                            type="button"
-                            variant="default"
-                            size="sm"
-                            loading={
-                              busyBookingId === `${b.id}-accept_confirm`
-                            }
-                            loadingText="Confirming & locking calendar…"
-                            onClick={() =>
-                              handleBookingAction(b, 'accept_confirm')
-                            }
-                          >
-                            <Check className="h-3.5 w-3.5" />
-                            Accept & Confirm
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="outline"
-                            size="sm"
-                            loading={busyBookingId === `${b.id}-cancel`}
-                            loadingText="Declining…"
-                            onClick={() => handleBookingAction(b, 'cancel')}
-                          >
-                            Decline
-                          </Button>
+                          {b.status === 'requested' && (
+                            <>
+                              <Button
+                                type="button"
+                                variant="teal"
+                                size="sm"
+                                loading={busyBookingId === `${b.id}-deliver`}
+                                loadingText="Marking Delivered & closing listing…"
+                                onClick={() =>
+                                  handleBookingAction(b, 'deliver')
+                                }
+                              >
+                                <PackageCheck className="h-3.5 w-3.5" />
+                                Mark Delivered (COD Collected & Sold)
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                loading={busyBookingId === `${b.id}-cancel`}
+                                loadingText="Declining…"
+                                onClick={() => handleBookingAction(b, 'cancel')}
+                              >
+                                Decline
+                              </Button>
+                            </>
+                          )}
+                          {b.status === 'delivered' && (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
+                              <CheckCircle2 className="h-4 w-4" />
+                              Delivered · Cash on Delivery Settled
+                            </span>
+                          )}
+                          {b.status === 'cancelled' && (
+                            <span className="text-xs text-slate-500">
+                              Purchase request declined / cancelled
+                            </span>
+                          )}
                         </>
-                      )}
-
-                      {b.status === 'accepted_confirmed' && (
+                      ) : (
                         <>
-                          <Button
-                            type="button"
-                            variant="teal"
-                            size="sm"
-                            loading={busyBookingId === `${b.id}-deliver`}
-                            loadingText="Updating to Delivered…"
-                            onClick={() => handleBookingAction(b, 'deliver')}
-                          >
-                            <Truck className="h-3.5 w-3.5" />
-                            Update to Delivered
-                          </Button>
-                          <span className="text-xs text-emerald-400">
-                            ✓ Dates locked on calendar
-                          </span>
+                          {b.status === 'requested' && (
+                            <>
+                              <Button
+                                type="button"
+                                variant="default"
+                                size="sm"
+                                loading={
+                                  busyBookingId === `${b.id}-accept_confirm`
+                                }
+                                loadingText="Confirming & locking calendar…"
+                                onClick={() =>
+                                  handleBookingAction(b, 'accept_confirm')
+                                }
+                              >
+                                <Check className="h-3.5 w-3.5" />
+                                Accept & Confirm
+                              </Button>
+                              <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                loading={busyBookingId === `${b.id}-cancel`}
+                                loadingText="Declining…"
+                                onClick={() => handleBookingAction(b, 'cancel')}
+                              >
+                                Decline
+                              </Button>
+                            </>
+                          )}
+
+                          {b.status === 'accepted_confirmed' && (
+                            <>
+                              <Button
+                                type="button"
+                                variant="teal"
+                                size="sm"
+                                loading={busyBookingId === `${b.id}-deliver`}
+                                loadingText="Updating to Delivered…"
+                                onClick={() =>
+                                  handleBookingAction(b, 'deliver')
+                                }
+                              >
+                                <Truck className="h-3.5 w-3.5" />
+                                Update to Delivered
+                              </Button>
+                              <span className="text-xs text-emerald-400">
+                                ✓ Dates locked on calendar
+                              </span>
+                            </>
+                          )}
+
+                          {b.status === 'delivered' && (
+                            <div className="flex flex-wrap items-center gap-3">
+                              <Button
+                                type="button"
+                                variant="default"
+                                size="sm"
+                                loading={
+                                  busyBookingId === `${b.id}-start_in_progress`
+                                }
+                                loadingText="Starting In Progress…"
+                                onClick={() =>
+                                  handleBookingAction(b, 'start_in_progress')
+                                }
+                              >
+                                <PlayCircle className="h-3.5 w-3.5" />
+                                Mark In Progress (Date Running)
+                              </Button>
+                              <span className="text-[11px] text-slate-400">
+                                Auto-switches to In Progress on {b.start_date}
+                              </span>
+                            </div>
+                          )}
+
+                          {b.status === 'in_progress' && (
+                            <div className="flex flex-wrap items-center gap-3">
+                              <Button
+                                type="button"
+                                variant="teal"
+                                size="sm"
+                                loading={busyBookingId === `${b.id}-complete`}
+                                loadingText="Completing…"
+                                onClick={() =>
+                                  handleBookingAction(b, 'complete')
+                                }
+                              >
+                                <CheckCircle2 className="h-3.5 w-3.5" />
+                                Mark Completion (Date Ended)
+                              </Button>
+                              <span className="text-[11px] text-slate-400">
+                                Auto-completes after {b.end_date}
+                              </span>
+                            </div>
+                          )}
+
+                          {b.status === 'completed' && (
+                            <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
+                              <CheckCircle2 className="h-4 w-4" />
+                              Completed
+                            </span>
+                          )}
+
+                          {b.status === 'cancelled' && (
+                            <span className="text-xs text-slate-500">
+                              Request declined / cancelled
+                            </span>
+                          )}
                         </>
-                      )}
-
-                      {b.status === 'delivered' && (
-                        <Button
-                          type="button"
-                          variant="default"
-                          size="sm"
-                          loading={
-                            busyBookingId === `${b.id}-start_in_progress`
-                          }
-                          loadingText="Starting In Progress…"
-                          onClick={() =>
-                            handleBookingAction(b, 'start_in_progress')
-                          }
-                        >
-                          <PlayCircle className="h-3.5 w-3.5" />
-                          Mark In Progress (Date Running)
-                        </Button>
-                      )}
-
-                      {b.status === 'in_progress' && (
-                        <Button
-                          type="button"
-                          variant="teal"
-                          size="sm"
-                          loading={busyBookingId === `${b.id}-complete`}
-                          loadingText="Completing…"
-                          onClick={() => handleBookingAction(b, 'complete')}
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Mark Completion (Date Ended)
-                        </Button>
-                      )}
-
-                      {b.status === 'completed' && (
-                        <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
-                          <CheckCircle2 className="h-4 w-4" />
-                          Completed
-                        </span>
-                      )}
-
-                      {b.status === 'cancelled' && (
-                        <span className="text-xs text-slate-500">
-                          Request declined / cancelled
-                        </span>
                       )}
                     </div>
                   </motion.div>
@@ -589,151 +806,188 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
           )}
         </section>
 
-        {/* Right 6 Cols: Availability Window & Interactive Calendar */}
-        <section className="space-y-4 lg:col-span-6">
-          <div>
-            <h2 className="text-lg font-bold text-white flex items-center gap-2">
-              <Calendar className="h-5 w-5 text-amber-400" />
-              Listing Availability & Calendar
-            </h2>
-            <p className="text-xs text-slate-400">
-              Set whether your listing is available all the time or until a
-              date, and click any in-between dates to turn them off for
-              unavailability. Confirmed bookings appear automatically in blue.
-            </p>
-          </div>
-
-          <Card className="p-6 space-y-5">
-            {/* Availability Window Toggle: All the Time vs Available Till Date */}
-            <div className="space-y-3 border-b border-[#1E2633] pb-5">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs font-semibold text-slate-200">
-                  Availability Schedule
-                </span>
-                <div className="inline-flex rounded-lg border border-[#242E3D] bg-[#0A0D12] p-0.5">
-                  <button
-                    type="button"
-                    disabled={savingWindow}
-                    onClick={() =>
-                      handleAvailabilityWindowChange('always', null)
-                    }
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      listing.availability_mode === 'always'
-                        ? 'bg-emerald-500 text-[#0A0D12]'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    Available All the Time
-                  </button>
-                  <button
-                    type="button"
-                    disabled={savingWindow}
-                    onClick={() =>
-                      handleAvailabilityWindowChange(
-                        'until_date',
-                        listing.available_until
-                      )
-                    }
-                    className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                      listing.availability_mode === 'until_date'
-                        ? 'bg-amber-500 text-[#0A0D12]'
-                        : 'text-slate-400 hover:text-white'
-                    }`}
-                  >
-                    Available Till Date
-                  </button>
-                </div>
+        {isPurchaseListing ? (
+          <section className="space-y-4 lg:col-span-4">
+            <Card className="p-6 space-y-4 border-emerald-500/25">
+              <div className="flex items-center gap-2 text-base font-bold text-white">
+                <PackageCheck className="h-5 w-5 text-emerald-400" />
+                <h2>Direct Sale Fulfillment Rules</h2>
               </div>
-
-              {listing.availability_mode === 'until_date' && (
-                <div className="flex flex-wrap items-center gap-3 pt-1">
-                  <label
-                    htmlFor="owner-available-until"
-                    className="text-xs text-slate-300"
-                  >
-                    Available until:
-                  </label>
-                  <Input
-                    id="owner-available-until"
-                    type="date"
-                    className="max-w-[200px]"
-                    min={new Date().toISOString().slice(0, 10)}
-                    value={listing.available_until || ''}
-                    onChange={(e) =>
-                      handleAvailabilityWindowChange(
-                        'until_date',
-                        e.target.value
-                      )
-                    }
-                  />
-                </div>
-              )}
+              <ul className="space-y-3 text-xs text-slate-300 leading-relaxed">
+                <li className="flex items-start gap-2">
+                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>
+                    <strong>No Calendar Dates Needed:</strong> Equipment sales
+                    do not reserve calendar windows or show unavailable dates.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>
+                    <strong>Cash on Delivery (COD):</strong> Dispatch to the
+                    buyer&apos;s delivery address and collect Cash on Delivery
+                    after physical inspection.
+                  </span>
+                </li>
+                <li className="flex items-start gap-2">
+                  <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
+                  <span>
+                    <strong>Automatic Listing Removal:</strong> As soon as you
+                    click <strong>Mark Delivered</strong>, this listing is
+                    automatically removed from Explore and competing open
+                    requests are closed.
+                  </span>
+                </li>
+              </ul>
+            </Card>
+          </section>
+        ) : (
+          /* Right 6 Cols: Availability Window & Interactive Calendar (Rentals Only) */
+          <section className="space-y-4 lg:col-span-6">
+            <div>
+              <h2 className="text-lg font-bold text-white flex items-center gap-2">
+                <Calendar className="h-5 w-5 text-amber-400" />
+                Listing Availability & Calendar
+              </h2>
+              <p className="text-xs text-slate-400">
+                Set whether your listing is available all the time or until a
+                date, and click any in-between dates to turn them off for
+                unavailability. Confirmed bookings appear automatically in blue.
+              </p>
             </div>
 
-            {/* Interactive Calendar */}
-            <AvailabilityCalendar
-              mode="edit"
-              availabilityMode={listing.availability_mode}
-              availableUntil={listing.available_until}
-              blockedDates={listing.blocked_dates}
-              bookedDates={listing.booked_dates}
-              onToggleBlockDate={handleToggleBlockDate}
-            />
+            <Card className="p-6 space-y-5">
+              {/* Availability Window Toggle: All the Time vs Available Till Date */}
+              <div className="space-y-3 border-b border-[#1E2633] pb-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-xs font-semibold text-slate-200">
+                    Availability Schedule
+                  </span>
+                  <div className="inline-flex rounded-lg border border-[#242E3D] bg-[#0A0D12] p-0.5">
+                    <button
+                      type="button"
+                      disabled={savingWindow}
+                      onClick={() =>
+                        handleAvailabilityWindowChange('always', null)
+                      }
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        listing.availability_mode === 'always'
+                          ? 'bg-emerald-500 text-[#0A0D12]'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Available All the Time
+                    </button>
+                    <button
+                      type="button"
+                      disabled={savingWindow}
+                      onClick={() =>
+                        handleAvailabilityWindowChange(
+                          'until_date',
+                          listing.available_until
+                        )
+                      }
+                      className={`rounded-md px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        listing.availability_mode === 'until_date'
+                          ? 'bg-amber-500 text-[#0A0D12]'
+                          : 'text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      Available Till Date
+                    </button>
+                  </div>
+                </div>
 
-            {/* Summary of Blocked (In-between off) and Booked Dates */}
-            <div className="grid gap-4 border-t border-[#1E2633] pt-4 sm:grid-cols-2">
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-slate-300">
-                  Unavailable / Off Dates ({listing.blocked_dates.length})
-                </h3>
-                {listing.blocked_dates.length === 0 ? (
-                  <p className="text-xs text-slate-500">
-                    No in-between off dates marked. Click any date above to mark
-                    it unavailable.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {listing.blocked_dates.map((d) => (
-                      <button
-                        key={d}
-                        type="button"
-                        onClick={() => handleToggleBlockDate(d, false)}
-                        title="Click to make available again"
-                        className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] text-rose-200 hover:bg-rose-500/25 cursor-pointer"
-                      >
-                        {d}
-                        <X className="h-3 w-3" />
-                      </button>
-                    ))}
+                {listing.availability_mode === 'until_date' && (
+                  <div className="flex flex-wrap items-center gap-3 pt-1">
+                    <label
+                      htmlFor="owner-available-until"
+                      className="text-xs text-slate-300"
+                    >
+                      Available until:
+                    </label>
+                    <Input
+                      id="owner-available-until"
+                      type="date"
+                      className="max-w-[200px]"
+                      min={toLocalISODate()}
+                      value={listing.available_until || ''}
+                      onChange={(e) =>
+                        handleAvailabilityWindowChange(
+                          'until_date',
+                          e.target.value
+                        )
+                      }
+                    />
                   </div>
                 )}
               </div>
 
-              <div className="space-y-2">
-                <h3 className="text-xs font-semibold text-slate-300">
-                  Confirmed Booked Dates ({listing.booked_dates.length})
-                </h3>
-                {listing.booked_dates.length === 0 ? (
-                  <p className="text-xs text-slate-500">
-                    No confirmed booking dates yet. Accept a request on the left
-                    to auto-lock dates.
-                  </p>
-                ) : (
-                  <div className="flex flex-wrap gap-1.5">
-                    {listing.booked_dates.map((d) => (
-                      <span
-                        key={d}
-                        className="inline-flex items-center rounded-md border border-sky-500/30 bg-sky-500/20 px-2 py-0.5 font-mono text-[11px] text-sky-200"
-                      >
-                        {d}
-                      </span>
-                    ))}
-                  </div>
-                )}
+              {/* Interactive Calendar */}
+              <AvailabilityCalendar
+                mode="edit"
+                availabilityMode={listing.availability_mode}
+                availableUntil={listing.available_until}
+                blockedDates={listing.blocked_dates}
+                bookedDates={listing.booked_dates}
+                onToggleBlockDate={handleToggleBlockDate}
+              />
+
+              {/* Summary of Blocked (In-between off) and Booked Dates */}
+              <div className="grid gap-4 border-t border-[#1E2633] pt-4 sm:grid-cols-2">
+                <div className="space-y-2">
+                  <h3 className="text-xs font-semibold text-slate-300">
+                    Unavailable / Off Dates ({listing.blocked_dates.length})
+                  </h3>
+                  {listing.blocked_dates.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      No in-between off dates marked. Click any date above to
+                      mark it unavailable.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {listing.blocked_dates.map((d) => (
+                        <button
+                          key={d}
+                          type="button"
+                          onClick={() => handleToggleBlockDate(d, false)}
+                          title="Click to make available again"
+                          className="inline-flex items-center gap-1 rounded-md border border-rose-500/30 bg-rose-500/15 px-2 py-0.5 font-mono text-[11px] text-rose-200 hover:bg-rose-500/25 cursor-pointer"
+                        >
+                          {d}
+                          <X className="h-3 w-3" />
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <h3 className="text-xs font-semibold text-slate-300">
+                    Confirmed Booked Dates ({listing.booked_dates.length})
+                  </h3>
+                  {listing.booked_dates.length === 0 ? (
+                    <p className="text-xs text-slate-500">
+                      No confirmed booking dates yet. Accept a request on the
+                      left to auto-lock dates.
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap gap-1.5">
+                      {listing.booked_dates.map((d) => (
+                        <span
+                          key={d}
+                          className="inline-flex items-center rounded-md border border-sky-500/30 bg-sky-500/20 px-2 py-0.5 font-mono text-[11px] text-sky-200"
+                        >
+                          {d}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
               </div>
-            </div>
-          </Card>
-        </section>
+            </Card>
+          </section>
+        )}
       </div>
     </div>
   );

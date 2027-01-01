@@ -10,12 +10,15 @@ import {
   ExternalLink,
   Settings,
   CheckCircle2,
+  Banknote,
+  Truck,
+  MapPin,
 } from 'lucide-react';
 import {
   BookingRecord,
   BookingActionType,
-  BOOKING_STAGES,
-  BOOKING_STATUS_LABELS,
+  getStagesForOrderType,
+  getStatusLabel,
   formatINR,
 } from '@/lib/rules';
 import { Button } from '@/components/ui/button';
@@ -67,14 +70,14 @@ export default function BookingDetailPage() {
     if (!id) return;
     fetch(`/api/bookings/${id}`)
       .then((r) => {
-        if (!r.ok) throw new Error('Booking not found');
+        if (!r.ok) throw new Error('Order not found');
         return r.json();
       })
       .then((data: BookingRecord) => {
         setBooking(data);
       })
       .catch((err) => {
-        setError(err.message || 'Could not load booking.');
+        setError(err.message || 'Could not load order.');
       })
       .finally(() => {
         setLoading(false);
@@ -102,12 +105,16 @@ export default function BookingDetailPage() {
       });
       const data = await res.json();
       if (!res.ok) {
-        throw new Error(data.detail || 'Could not update booking.');
+        throw new Error(data.detail || 'Could not update order.');
       }
+
+      const orderType =
+        data.order_type ||
+        (data.listing_kind === 'equipment_sale' ? 'purchase' : 'rental');
 
       setBooking(data);
       toast(
-        `Booking status updated to "${BOOKING_STATUS_LABELS[data.status as keyof typeof BOOKING_STATUS_LABELS]}"`
+        `Status updated to "${getStatusLabel(data.status, orderType)}"`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Action failed.';
@@ -188,7 +195,7 @@ export default function BookingDetailPage() {
   if (!booking) {
     return (
       <Card className="mx-auto max-w-lg p-10 text-center space-y-4">
-        <h1 className="text-xl font-bold text-white">Booking not found</h1>
+        <h1 className="text-xl font-bold text-white">Order not found</h1>
         <p className="text-sm text-slate-400">{error}</p>
         <Link href="/bookings">
           <Button>Back to Bookings</Button>
@@ -197,8 +204,16 @@ export default function BookingDetailPage() {
     );
   }
 
-  const stageIdx = BOOKING_STAGES.indexOf(booking.status);
+  const orderType =
+    booking.order_type ||
+    (booking.listing_kind === 'equipment_sale' ? 'purchase' : 'rental');
+  const isPurchase = orderType === 'purchase';
+  const stages = getStagesForOrderType(orderType);
+  const stageIdx = stages.indexOf(booking.status);
   const ownerListingHref = `/${booking.owner_slug || 'kinogrip-studios'}/listing/${booking.listing_id}`;
+  const isFinished = isPurchase
+    ? booking.status === 'delivered'
+    : booking.status === 'completed';
 
   return (
     <div className="space-y-6">
@@ -208,7 +223,7 @@ export default function BookingDetailPage() {
           className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-white transition-colors"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          Back to My Bookings
+          Back to My Bookings & Orders
         </Link>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
@@ -217,7 +232,11 @@ export default function BookingDetailPage() {
               <span className="font-mono text-slate-500">#{booking.id}</span>
               <span aria-hidden="true">·</span>
               <span className="font-semibold text-amber-400">
-                {BOOKING_STATUS_LABELS[booking.status]}
+                {getStatusLabel(booking.status, orderType)}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="font-medium text-emerald-400">
+                {isPurchase ? 'Equipment Purchase · COD' : 'Rental Booking · COD'}
               </span>
               <span aria-hidden="true">·</span>
               <span>{booking.listing_city}</span>
@@ -229,35 +248,52 @@ export default function BookingDetailPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <Link href={`/listing/${booking.listing_id}`}>
-              <Button variant="outline" size="sm">
-                View Listing
-                <ExternalLink className="h-3.5 w-3.5" />
-              </Button>
-            </Link>
+            {isPurchase && booking.status === 'delivered' ? (
+              <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">
+                Sold & Closed from Marketplace
+              </span>
+            ) : (
+              <Link href={`/listing/${booking.listing_id}`}>
+                <Button variant="outline" size="sm">
+                  View Listing
+                  <ExternalLink className="h-3.5 w-3.5" />
+                </Button>
+              </Link>
+            )}
           </div>
         </div>
 
         <p className="mt-1 text-sm text-slate-400">
-          Provider: <strong className="text-slate-200">{booking.provider_name}</strong>{' '}
-          · Hirer: <strong className="text-slate-200">{booking.customer_name}</strong>{' '}
-          ·{' '}
-          <span className="font-mono text-slate-200 tabular-nums">
-            {formatDateReadable(booking.start_date)}
-            {booking.end_date !== booking.start_date
-              ? ` – ${formatDateReadable(booking.end_date)}`
-              : ''}{' '}
-            ({booking.days_count}{' '}
-            {booking.days_count === 1 ? 'shoot day' : 'shoot days'})
-          </span>
+          {isPurchase ? 'Seller' : 'Provider'}:{' '}
+          <strong className="text-slate-200">{booking.provider_name}</strong> ·{' '}
+          {isPurchase ? 'Buyer' : 'Hirer'}:{' '}
+          <strong className="text-slate-200">{booking.customer_name}</strong>
+          {!isPurchase && booking.start_date && (
+            <>
+              {' '}
+              ·{' '}
+              <span className="font-mono text-slate-200 tabular-nums">
+                {formatDateReadable(booking.start_date)}
+                {booking.end_date !== booking.start_date
+                  ? ` – ${formatDateReadable(booking.end_date)}`
+                  : ''}{' '}
+                ({booking.days_count}{' '}
+                {booking.days_count === 1 ? 'shoot day' : 'shoot days'})
+              </span>
+            </>
+          )}
         </p>
       </div>
 
-      {/* 5-Stage Simplified Progress Tracker */}
+      {/* Stage Progress Tracker (2-Step for Purchase, 5-Step for Rental) */}
       {booking.status !== 'cancelled' && (
         <Card className="p-5">
-          <ol className="grid grid-cols-2 gap-3 sm:grid-cols-5">
-            {BOOKING_STAGES.map((st, idx) => {
+          <ol
+            className={`grid gap-3 ${
+              isPurchase ? 'grid-cols-2' : 'grid-cols-2 sm:grid-cols-5'
+            }`}
+          >
+            {stages.map((st, idx) => {
               const reached = idx <= stageIdx;
               const isCurrent = idx === stageIdx;
               return (
@@ -276,7 +312,7 @@ export default function BookingDetailPage() {
                           : 'text-slate-500'
                     }`}
                   >
-                    {idx + 1}. {BOOKING_STATUS_LABELS[st]}
+                    {idx + 1}. {getStatusLabel(st, orderType)}
                   </div>
                 </li>
               );
@@ -286,25 +322,71 @@ export default function BookingDetailPage() {
       )}
 
       <div className="grid gap-8 lg:grid-cols-[1fr_360px]">
-        {/* Left Column: Brief, Service Checklist, Timeline, and Review */}
+        {/* Left Column: Shipping/Handover, Brief, Checklist, Timeline, and Review */}
         <div className="space-y-6">
+          {/* Shipping / Fulfillment & Dispatch Card */}
+          <Card className="p-6 space-y-3">
+            <h2 className="text-sm font-bold text-white flex items-center gap-2">
+              {booking.fulfillment_mode === 'pickup' ? (
+                <MapPin className="h-4 w-4 text-amber-400" />
+              ) : (
+                <Truck className="h-4 w-4 text-amber-400" />
+              )}
+              Shipping, Handover & Payment Details
+            </h2>
+            <div className="grid gap-3 sm:grid-cols-2 text-xs">
+              <div className="rounded-lg border border-[#1E2633] bg-[#0A0D12] p-3.5 space-y-1">
+                <div className="text-slate-400">
+                  {booking.fulfillment_mode === 'pickup'
+                    ? 'Handover Mode'
+                    : 'Delivery Address'}
+                </div>
+                <div className="font-medium text-slate-200">
+                  {booking.fulfillment_mode === 'pickup'
+                    ? `Studio Pickup (${booking.listing_city})`
+                    : booking.shipping_address || booking.listing_city}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#1E2633] bg-[#0A0D12] p-3.5 space-y-1">
+                <div className="text-slate-400">Payment Method</div>
+                <div className="font-medium text-emerald-400 flex items-center gap-1.5">
+                  <Banknote className="h-3.5 w-3.5" />
+                  Cash on Delivery (
+                  {booking.payment_status === 'cod_collected'
+                    ? 'Settled on Delivery'
+                    : 'Pay on Delivery'}
+                  )
+                </div>
+              </div>
+            </div>
+            {booking.dispatch_note && (
+              <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200">
+                <strong>Provider Dispatch Note:</strong> {booking.dispatch_note}
+              </div>
+            )}
+          </Card>
+
           <Card className="p-6 space-y-2">
             <h2 className="text-sm font-bold text-white">
-              Project Brief & Call Sheet Notes
+              {isPurchase
+                ? 'Buyer Notes & Inspection Instructions'
+                : 'Project Brief & Call Sheet Notes'}
             </h2>
             <p className="whitespace-pre-line text-sm leading-relaxed text-slate-300">
               {booking.brief}
             </p>
           </Card>
 
-          {/* Service Checklist */}
+          {/* Service / Inspection Checklist */}
           {booking.checklist &&
             booking.checklist.length > 0 &&
             booking.status !== 'cancelled' && (
               <Card className="p-6 space-y-4">
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold text-white">
-                    Production & Handover Checklist
+                    {isPurchase
+                      ? 'Pre-Dispatch & COD Handover Checklist'
+                      : 'Production & Handover Checklist'}
                   </h2>
                   <span className="text-xs text-slate-400 tabular-nums">
                     {booking.checklist.filter((c) => c.done).length}/
@@ -349,14 +431,16 @@ export default function BookingDetailPage() {
 
           {/* Chronological Timeline */}
           <Card className="p-6 space-y-4">
-            <h2 className="text-sm font-bold text-white">Booking Timeline</h2>
+            <h2 className="text-sm font-bold text-white">
+              {isPurchase ? 'Purchase Order Timeline' : 'Booking Timeline'}
+            </h2>
             <ol className="space-y-4 border-l border-[#242E3D] pl-5">
               {booking.events.map((ev, idx) => (
                 <li key={idx} className="relative space-y-1">
                   <span className="absolute -left-[25px] top-1.5 h-2.5 w-2.5 rounded-full bg-amber-400 ring-4 ring-[#11161F]" />
                   <div className="flex flex-wrap items-center gap-2 text-xs">
                     <span className="font-bold text-white">
-                      {BOOKING_STATUS_LABELS[ev.to]}
+                      {getStatusLabel(ev.to, orderType)}
                     </span>
                     <span className="text-slate-400">·</span>
                     <span className="text-slate-300">{ev.by_name}</span>
@@ -375,13 +459,13 @@ export default function BookingDetailPage() {
             </ol>
           </Card>
 
-          {/* Post-Completion Rating & Review */}
-          {booking.status === 'completed' && (
+          {/* Post-Completion / Post-Delivery Rating & Review */}
+          {isFinished && (
             <Card className="p-6 space-y-4">
               {booking.review ? (
                 <div className="space-y-2">
                   <h2 className="text-sm font-bold text-white">
-                    Verified Booking Review
+                    Verified Order Review
                   </h2>
                   <div className="flex items-center gap-1 text-amber-400">
                     {Array.from({ length: booking.review.rating }).map(
@@ -399,7 +483,9 @@ export default function BookingDetailPage() {
               ) : (
                 <form onSubmit={handleReviewSubmit} className="space-y-4">
                   <h2 className="text-sm font-bold text-white">
-                    Rate this Completed Shoot Booking
+                    {isPurchase
+                      ? 'Rate this Delivered Equipment Purchase'
+                      : 'Rate this Completed Shoot Booking'}
                   </h2>
                   <div
                     className="flex items-center gap-1.5"
@@ -428,7 +514,7 @@ export default function BookingDetailPage() {
                   </div>
                   <Textarea
                     rows={3}
-                    placeholder="How was the equipment condition, punctuality, or studio floor support?"
+                    placeholder="How was the equipment condition, packaging, or delivery punctuality?"
                     value={reviewComment}
                     onChange={(e) => setReviewComment(e.target.value)}
                   />
@@ -445,129 +531,205 @@ export default function BookingDetailPage() {
           )}
         </div>
 
-        {/* Right Column: Quote Summary & Status Info */}
+        {/* Right Column: Summary & Status Actions */}
         <aside className="space-y-4 lg:sticky lg:top-24 lg:self-start">
           <Card className="p-6 space-y-4">
-            <h2 className="text-sm font-bold text-white">Booking Summary</h2>
+            <h2 className="text-sm font-bold text-white">
+              {isPurchase ? 'Purchase Summary' : 'Booking Summary'}
+            </h2>
 
             <dl className="space-y-2 text-xs font-mono tabular-nums">
               <div className="flex items-center justify-between">
                 <dt className="font-sans text-slate-400">Current Stage</dt>
                 <dd className="font-sans text-sm font-bold text-amber-400">
-                  {BOOKING_STATUS_LABELS[booking.status]}
+                  {getStatusLabel(booking.status, orderType)}
                 </dd>
               </div>
 
               <div className="flex items-center justify-between">
-                <dt className="font-sans text-slate-400">Estimated Total</dt>
+                <dt className="font-sans text-slate-400">
+                  {isPurchase ? 'COD Payable' : 'Estimated COD Total'}
+                </dt>
                 <dd className="text-sm font-bold text-white">
                   {formatINR(booking.quote_paise)}
                 </dd>
               </div>
 
               <div className="flex items-center justify-between">
-                <dt className="font-sans text-slate-400">Shoot Duration</dt>
+                <dt className="font-sans text-slate-400">
+                  {isPurchase ? 'Order Type' : 'Shoot Duration'}
+                </dt>
                 <dd className="text-slate-200">
-                  {booking.days_count}{' '}
-                  {booking.days_count === 1 ? 'day' : 'days'}
+                  {isPurchase
+                    ? 'Direct Sale (No calendar)'
+                    : `${booking.days_count} ${
+                        booking.days_count === 1 ? 'day' : 'days'
+                      }`}
                 </dd>
               </div>
             </dl>
           </Card>
 
           <Card className="p-6 space-y-4 border-amber-500/30">
-            <h2 className="text-sm font-bold text-white">
-              Status & Actions
-            </h2>
+            <h2 className="text-sm font-bold text-white">Status & Actions</h2>
 
-            {booking.status === 'requested' && (
-              <div className="space-y-3 text-xs text-slate-300">
-                <p className="leading-relaxed">
-                  Your booking request has been sent. The provider confirms
-                  requests and updates delivery from their owner listing page.
-                </p>
-                <Link href={ownerListingHref} className="block">
-                  <Button type="button" variant="default" className="w-full">
-                    <Settings className="h-3.5 w-3.5" />
-                    Open Provider Listing Page to Confirm
-                  </Button>
-                </Link>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  loading={actionBusy === 'cancel'}
-                  loadingText="Cancelling…"
-                  onClick={() => handleAction('cancel', 'customer')}
-                  className="w-full"
-                >
-                  Cancel My Request
-                </Button>
-              </div>
-            )}
+            {isPurchase ? (
+              <>
+                {booking.status === 'requested' && (
+                  <div className="space-y-3 text-xs text-slate-300">
+                    <p className="leading-relaxed">
+                      Your <strong>Book Request (COD)</strong> has been sent.
+                      The seller will inspect and dispatch the gear, then mark
+                      it <strong>Delivered</strong> upon Cash on Delivery
+                      handover.
+                    </p>
+                    <Link href={ownerListingHref} className="block">
+                      <Button
+                        type="button"
+                        variant="default"
+                        className="w-full"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                        Open Seller Listing Page to Deliver
+                      </Button>
+                    </Link>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      loading={actionBusy === 'cancel'}
+                      loadingText="Cancelling…"
+                      onClick={() => handleAction('cancel', 'customer')}
+                      className="w-full"
+                    >
+                      Cancel Purchase Request
+                    </Button>
+                  </div>
+                )}
 
-            {booking.status === 'accepted_confirmed' && (
-              <div className="space-y-3 text-xs text-slate-300">
-                <p className="text-emerald-400 font-medium">
-                  ✓ Accepted & Confirmed — Shoot dates are locked on the listing
-                  calendar.
-                </p>
-                <p className="leading-relaxed">
-                  Next step: Provider updates status to <strong>Delivered</strong>{' '}
-                  on their listing page when equipment or access is handed over.
-                </p>
-                <Link href={ownerListingHref} className="block">
-                  <Button type="button" variant="secondary" className="w-full">
-                    <Settings className="h-3.5 w-3.5" />
-                    Go to Provider Listing Page
-                  </Button>
-                </Link>
-              </div>
-            )}
+                {booking.status === 'delivered' && (
+                  <p className="text-xs text-emerald-400 font-medium leading-relaxed">
+                    ✓ Delivered & Cash on Delivery settled. The marketplace
+                    listing has been automatically removed.
+                  </p>
+                )}
 
-            {booking.status === 'delivered' && (
-              <div className="space-y-3 text-xs text-slate-300">
-                <p className="text-sky-400 font-medium">
-                  ✓ Delivered — Ready for shoot dates ({booking.start_date}).
-                </p>
-                <Link href={ownerListingHref} className="block">
-                  <Button type="button" variant="secondary" className="w-full">
-                    <Settings className="h-3.5 w-3.5" />
-                    Go to Provider Listing Page
-                  </Button>
-                </Link>
-              </div>
-            )}
+                {booking.status === 'cancelled' && (
+                  <p className="text-xs text-slate-500">
+                    This purchase request was cancelled.
+                  </p>
+                )}
+              </>
+            ) : (
+              <>
+                {booking.status === 'requested' && (
+                  <div className="space-y-3 text-xs text-slate-300">
+                    <p className="leading-relaxed">
+                      Your booking request has been sent. The provider confirms
+                      requests and updates delivery from their owner listing
+                      page.
+                    </p>
+                    <Link href={ownerListingHref} className="block">
+                      <Button
+                        type="button"
+                        variant="default"
+                        className="w-full"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                        Open Provider Listing Page to Confirm
+                      </Button>
+                    </Link>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      loading={actionBusy === 'cancel'}
+                      loadingText="Cancelling…"
+                      onClick={() => handleAction('cancel', 'customer')}
+                      className="w-full"
+                    >
+                      Cancel My Request
+                    </Button>
+                  </div>
+                )}
 
-            {booking.status === 'in_progress' && (
-              <div className="space-y-3 text-xs text-slate-300">
-                <p className="text-amber-300 font-medium">
-                  Shoot dates currently In Progress.
-                </p>
-                <Button
-                  type="button"
-                  variant="teal"
-                  loading={actionBusy === 'complete'}
-                  loadingText="Completing…"
-                  onClick={() => handleAction('complete', 'customer')}
-                  className="w-full"
-                >
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  Mark Completion (Date Ended)
-                </Button>
-              </div>
-            )}
+                {booking.status === 'accepted_confirmed' && (
+                  <div className="space-y-3 text-xs text-slate-300">
+                    <p className="text-emerald-400 font-medium">
+                      ✓ Accepted & Confirmed — Shoot dates are locked on the
+                      listing calendar.
+                    </p>
+                    <p className="leading-relaxed">
+                      Next step: Provider updates status to{' '}
+                      <strong>Delivered</strong> on their listing page when
+                      equipment or access is handed over.
+                    </p>
+                    <Link href={ownerListingHref} className="block">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="w-full"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                        Go to Provider Listing Page
+                      </Button>
+                    </Link>
+                  </div>
+                )}
 
-            {booking.status === 'completed' && (
-              <p className="text-xs text-emerald-400 font-medium">
-                ✓ Booking Completed.
-              </p>
-            )}
+                {booking.status === 'delivered' && (
+                  <div className="space-y-3 text-xs text-slate-300">
+                    <p className="text-sky-400 font-medium">
+                      ✓ Delivered — Ready for shoot dates ({booking.start_date}
+                      ). Automatically moves to In Progress during shoot dates
+                      and Completed after {booking.end_date}.
+                    </p>
+                    <Link href={ownerListingHref} className="block">
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        className="w-full"
+                      >
+                        <Settings className="h-3.5 w-3.5" />
+                        Go to Provider Listing Page
+                      </Button>
+                    </Link>
+                  </div>
+                )}
 
-            {booking.status === 'cancelled' && (
-              <p className="text-xs text-slate-500">
-                This booking request was cancelled.
-              </p>
+                {booking.status === 'in_progress' && (
+                  <div className="space-y-3 text-xs text-slate-300">
+                    <p className="text-amber-300 font-medium">
+                      Shoot dates currently In Progress ({booking.start_date} –{' '}
+                      {booking.end_date}). Automatically marks Completion after{' '}
+                      {booking.end_date}.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="teal"
+                      loading={actionBusy === 'complete'}
+                      loadingText="Completing…"
+                      onClick={() => handleAction('complete', 'customer')}
+                      className="w-full"
+                    >
+                      <CheckCircle2 className="h-3.5 w-3.5" />
+                      Mark Completion (Date Ended)
+                    </Button>
+                  </div>
+                )}
+
+                {booking.status === 'completed' && (
+                  <p className="text-xs text-emerald-400 font-medium">
+                    ✓ Booking Completed & COD settled.
+                  </p>
+                )}
+
+                {booking.status === 'cancelled' && (
+                  <p className="text-xs text-slate-500">
+                    This booking request was cancelled.
+                  </p>
+                )}
+              </>
             )}
           </Card>
         </aside>

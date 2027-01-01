@@ -105,6 +105,7 @@ export default function AccountPage() {
         ) : (
           <div className="grid gap-4">
             {listings.map((item) => {
+              const isSale = item.kind === 'equipment_sale';
               const itemBookings = bookings.filter(
                 (b) => b.listing_id === item.id
               );
@@ -146,10 +147,12 @@ export default function AccountPage() {
                         </span>
                         <span aria-hidden="true">·</span>
                         <span className="font-mono text-slate-300 tabular-nums">
-                          {item.availability_mode === 'until_date' &&
-                          item.available_until
-                            ? `Available till ${item.available_until}`
-                            : 'Available all the time'}
+                          {isSale
+                            ? 'Direct Purchase · Cash on Delivery'
+                            : item.availability_mode === 'until_date' &&
+                                item.available_until
+                              ? `Available till ${item.available_until}`
+                              : 'Available all the time'}
                         </span>
                       </div>
 
@@ -161,16 +164,18 @@ export default function AccountPage() {
                         <span className="font-mono font-semibold text-slate-200 tabular-nums">
                           {formatINR(item.price_paise)}{' '}
                           {item.price_paise !== null
-                            ? PRICE_UNIT_LABELS[item.price_unit]
+                            ? isSale
+                              ? '· COD'
+                              : PRICE_UNIT_LABELS[item.price_unit]
                             : ''}
                         </span>
-                        {item.booked_dates.length > 0 && (
+                        {!isSale && item.booked_dates.length > 0 && (
                           <span className="text-sky-400">
                             · {item.booked_dates.length} booked{' '}
                             {item.booked_dates.length === 1 ? 'date' : 'dates'}
                           </span>
                         )}
-                        {item.blocked_dates.length > 0 && (
+                        {!isSale && item.blocked_dates.length > 0 && (
                           <span className="text-rose-300">
                             · {item.blocked_dates.length} off{' '}
                             {item.blocked_dates.length === 1 ? 'date' : 'dates'}
@@ -184,18 +189,20 @@ export default function AccountPage() {
                     {pendingCount > 0 ? (
                       <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 px-3 py-1.5 text-xs font-bold text-amber-300">
                         <Clock className="h-3.5 w-3.5" />
-                        {pendingCount} Request{pendingCount > 1 ? 's' : ''} to
-                        Confirm
+                        {isSale
+                          ? `${pendingCount} Book Request${pendingCount > 1 ? 's' : ''}`
+                          : `${pendingCount} Request${pendingCount > 1 ? 's' : ''} to Confirm`}
                       </span>
                     ) : activeCount > 0 ? (
                       <span className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-500/15 border border-emerald-500/30 px-3 py-1.5 text-xs font-semibold text-emerald-300">
                         <Check className="h-3.5 w-3.5" />
-                        {activeCount} Active Booking{activeCount > 1 ? 's' : ''}
+                        {activeCount} Active {isSale ? 'Order' : 'Booking'}
+                        {activeCount > 1 ? 's' : ''}
                       </span>
                     ) : (
                       <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
                         <Calendar className="h-3.5 w-3.5" />
-                        Manage Calendar
+                        {isSale ? 'Manage COD Orders' : 'Manage Calendar'}
                       </span>
                     )}
 

@@ -3,13 +3,14 @@ import {
   BookingRecord,
   buildDefaultChecklist,
   calculateBookingQuoteBreakdown,
+  toLocalISODate,
 } from './rules';
 import { getCategoryLabel, getKindLabel } from './taxonomy';
 
 export function getFutureDate(offsetDays: number): string {
   const d = new Date();
   d.setDate(d.getDate() + offsetDays);
-  return d.toISOString().slice(0, 10);
+  return toLocalISODate(d);
 }
 
 export interface DemoUserProfile {
@@ -66,9 +67,46 @@ export const DEMO_LISTINGS: ListingRecord[] = [
     availability_mode: 'always',
     available_until: null,
     blocked_dates: [getFutureDate(4), getFutureDate(5)],
-    booked_dates: [], // bk-1001 is still in 'requested' status waiting for owner confirmation!
+    booked_dates: [],
     distance_km: 2.8,
     created_at: '2026-11-20T09:00:00.000Z',
+  },
+  {
+    id: 'lst-sale-cooke',
+    kind: 'equipment_sale',
+    kind_label: getKindLabel('equipment_sale'),
+    category: 'lenses',
+    category_label: getCategoryLabel('lenses'),
+    title:
+      'Cooke SP3 Full-Frame Prime 5-Lens Set (25/32/50/75/100mm T2.4, E & RF Mount)',
+    description:
+      'Lightly used Cooke SP3 5-lens prime kit in original hard flight case. Mirrors the classic Cooke Panchro look in a compact housing ready for Sony FX6/Burano, RED Komodo-X, or DJI Ronin 4D. Includes user-interchangeable Sony E-mount and Canon RF-mount bayonets. Available for Cash on Delivery across Mumbai & pan-India.',
+    city: 'Mumbai',
+    price_paise: 145000000, // ₹14,50,000
+    price_unit: 'item',
+    condition: 'used',
+    active: true,
+    verified_until: '2027-12-01',
+    owner_id: DEMO_USER.id,
+    owner_slug: DEMO_USER.slug,
+    owner_name: DEMO_USER.studioName,
+    owner_role: 'Equipment seller',
+    rating: 5.0,
+    review_count: 9,
+    cover_url: null,
+    media: [],
+    specs: [
+      'Focal Lengths: 25mm, 32mm, 50mm, 75mm, 100mm T2.4',
+      'Original Cooke Custom Flight Case Included',
+      'Both E-Mount & RF-Mount Bayonets in Box',
+      'Cash on Delivery & Physical Optics Check',
+    ],
+    availability_mode: 'always',
+    available_until: null,
+    blocked_dates: [],
+    booked_dates: [],
+    distance_km: 2.8,
+    created_at: '2026-11-26T08:00:00.000Z',
   },
   {
     id: 'lst-alexa-mumbai',
@@ -145,42 +183,6 @@ export const DEMO_LISTINGS: ListingRecord[] = [
     created_at: '2026-11-25T10:00:00.000Z',
   },
   {
-    id: 'lst-sale-cooke',
-    kind: 'equipment_sale',
-    kind_label: getKindLabel('equipment_sale'),
-    category: 'lenses',
-    category_label: getCategoryLabel('lenses'),
-    title: 'Cooke SP3 Full-Frame Prime 5-Lens Set (25/32/50/75/100mm T2.4, E & RF Mount)',
-    description:
-      'Lightly used Cooke SP3 5-lens prime kit in original hard flight case. Mirrors the classic Cooke Panchro look in a compact housing ready for Sony FX6/Burano, RED Komodo-X, or DJI Ronin 4D. Includes user-interchangeable Sony E-mount and Canon RF-mount bayonets.',
-    city: 'Mumbai',
-    price_paise: 145000000, // ₹14,50,000
-    price_unit: 'item',
-    condition: 'used',
-    active: true,
-    verified_until: '2027-12-01',
-    owner_id: DEMO_USER.id,
-    owner_slug: DEMO_USER.slug,
-    owner_name: DEMO_USER.studioName,
-    owner_role: 'Equipment seller',
-    rating: 5.0,
-    review_count: 9,
-    cover_url: null,
-    media: [],
-    specs: [
-      'Focal Lengths: 25mm, 32mm, 50mm, 75mm, 100mm T2.4',
-      'Original Cooke Custom Flight Case Included',
-      'Both E-Mount & RF-Mount Bayonets in Box',
-      'Inspected by SetHouse Optics Lab — Zero Haze/Scratch',
-    ],
-    availability_mode: 'always',
-    available_until: null,
-    blocked_dates: [],
-    booked_dates: [],
-    distance_km: 2.8,
-    created_at: '2026-11-26T08:00:00.000Z',
-  },
-  {
     id: 'lst-aputure-delhi',
     kind: 'equipment_hire',
     kind_label: getKindLabel('equipment_hire'),
@@ -222,7 +224,8 @@ export const DEMO_LISTINGS: ListingRecord[] = [
     kind_label: getKindLabel('professional'),
     category: 'cinematographer',
     category_label: getCategoryLabel('cinematographer'),
-    title: 'Kabir Sen — Director of Photography (Commercials, Music Videos & Docu-Series)',
+    title:
+      'Kabir Sen — Director of Photography (Commercials, Music Videos & Docu-Series)',
     description:
       'FTII alumnus with 9+ years shooting national TVCs, automotive films, and streaming documentaries across India. Experienced with ARRI Alexa 35, Mini LF, RED V-Raptor, and Sony Venice 2 workflows. Available with trusted 1st AC and gaffer crew in Bengaluru, Mumbai, and Hyderabad.',
     city: 'Bengaluru',
@@ -248,7 +251,7 @@ export const DEMO_LISTINGS: ListingRecord[] = [
     availability_mode: 'always',
     available_until: null,
     blocked_dates: [getFutureDate(2)],
-    booked_dates: [getFutureDate(11), getFutureDate(12)],
+    booked_dates: [getFutureDate(0), getFutureDate(1)],
     distance_km: 4.2,
     created_at: '2026-11-23T16:00:00.000Z',
   },
@@ -258,7 +261,8 @@ export const DEMO_LISTINGS: ListingRecord[] = [
     kind_label: getKindLabel('professional'),
     category: 'gaffer',
     category_label: getCategoryLabel('gaffer'),
-    title: 'Rajan Nair — Chief Lighting Technician / Gaffer (CRMX & GrandMA3 Console)',
+    title:
+      'Rajan Nair — Chief Lighting Technician / Gaffer (CRMX & GrandMA3 Console)',
     description:
       'Senior commercial gaffer based in Goregaon Film City corridor. Specializes in wireless DMX / LumenRadio CRMX pixel-mapped LED volumes, automotive turntable lighting, and large-scale night exteriors. Comes with dedicated wireless iPad DMX node and 6-person grip/spark team on request.',
     city: 'Mumbai',
@@ -293,7 +297,8 @@ export const DEMO_LISTINGS: ListingRecord[] = [
     kind_label: getKindLabel('location'),
     category: 'farmhouse',
     category_label: getCategoryLabel('farmhouse'),
-    title: 'The Banyan Courtyard — 4-Acre Tropical Brutalist Villa & Infinity Pool',
+    title:
+      'The Banyan Courtyard — 4-Acre Tropical Brutalist Villa & Infinity Pool',
     description:
       'Shoot-friendly architectural estate featuring raw board-formed concrete walls, 60-foot lap pool, wrap-around teak verandahs, double-height living room with northern glass exposure, and 25-truck crew parking paddock. All local panchayat shoot permissions and 62.5 kVA generator backup pre-arranged.',
     city: 'Mumbai',
@@ -329,7 +334,8 @@ export const DEMO_LISTINGS: ListingRecord[] = [
     kind_label: getKindLabel('equipment_hire'),
     category: 'microphones',
     category_label: getCategoryLabel('microphones'),
-    title: 'Sound Devices 833 + Schoeps CMIT 5U & 4x Lectrosonics Digital Wireless Kit',
+    title:
+      'Sound Devices 833 + Schoeps CMIT 5U & 4x Lectrosonics Digital Wireless Kit',
     description:
       'Complete feature-grade location sync sound package. Includes Sound Devices 833 8-channel mixer-recorder, Schoeps CMIT 5U shotgun mic with Cinela Rycote blimp, Ambient QuickPole carbon boom, 4x Lectrosonics DSR4/DBSM channels with DPA 6060 subminiature lavaliers, and Tentacle Sync E timecode boxes.',
     city: 'Hyderabad',
@@ -364,6 +370,11 @@ export const DEMO_LISTINGS: ListingRecord[] = [
 export const DEMO_BOOKINGS: BookingRecord[] = [
   {
     id: 'bk-1001',
+    order_type: 'rental',
+    payment_method: 'cash_on_delivery',
+    fulfillment_mode: 'delivery',
+    shipping_address: 'Stage 4 Madh Island, Malad West, Mumbai 400061',
+    dispatch_note: null,
     listing_id: 'lst-fx6-mumbai',
     listing_title: 'Sony FX6 Full-Frame Cinema Kit + 3x V-Mount & Atomos Ninja V',
     listing_kind: 'equipment_hire',
@@ -376,25 +387,68 @@ export const DEMO_BOOKINGS: BookingRecord[] = [
     end_date: getFutureDate(10),
     days_count: 2,
     brief:
-      '2-day D2C skincare digital campaign shoot at Stage 4 Madh Island. Need B-cam FX6 package with SDI out for wireless director monitor. Pickup at 7:00 AM.',
+      '2-day D2C skincare digital campaign shoot at Stage 4 Madh Island. Need B-cam FX6 package with SDI out for wireless director monitor. Delivery at 7:00 AM.',
     status: 'requested',
     ...calculateBookingQuoteBreakdown(1500000), // ₹15,000
-    payment_status: 'beta_test',
+    payment_status: 'cod_pending',
     checklist: buildDefaultChecklist('equipment_hire'),
     events: [
       {
         to: 'requested',
         by_role: 'customer',
         by_name: 'Rohit Verma (Excel Entertainment)',
-        at: '2026-11-26T10:15:00.000Z',
-        note: '2-day shoot, require V-mount plate attached.',
+        at: '2026-12-30T10:15:00.000Z',
+        note: '2-day shoot, Cash on Delivery at Madh Island set.',
       },
     ],
     review: null,
-    created_at: '2026-11-26T10:15:00.000Z',
+    created_at: '2026-12-30T10:15:00.000Z',
+  },
+  {
+    id: 'bk-1005',
+    order_type: 'purchase',
+    payment_method: 'cash_on_delivery',
+    fulfillment_mode: 'delivery',
+    shipping_address:
+      'Studio 12, Off Veera Desai Road, Andheri West, Mumbai 400053',
+    dispatch_note: null,
+    listing_id: 'lst-sale-cooke',
+    listing_title:
+      'Cooke SP3 Full-Frame Prime 5-Lens Set (25/32/50/75/100mm T2.4, E & RF Mount)',
+    listing_kind: 'equipment_sale',
+    listing_category_label: 'Lenses',
+    listing_city: 'Mumbai',
+    owner_slug: DEMO_USER.slug,
+    customer_name: 'Vikramjit Singh (FrameCraft Films)',
+    provider_name: DEMO_USER.studioName,
+    start_date: '',
+    end_date: '',
+    days_count: 1,
+    brief:
+      'Buying full 5-lens set with both E-mount & RF-mount bayonets. Will settle Cash on Delivery after optical inspection upon delivery.',
+    status: 'requested',
+    ...calculateBookingQuoteBreakdown(145000000), // ₹14,50,000
+    payment_status: 'cod_pending',
+    checklist: buildDefaultChecklist('equipment_sale'),
+    events: [
+      {
+        to: 'requested',
+        by_role: 'customer',
+        by_name: 'Vikramjit Singh (FrameCraft Films)',
+        at: '2026-12-31T15:10:00.000Z',
+        note: 'Purchase request submitted (Cash on Delivery).',
+      },
+    ],
+    review: null,
+    created_at: '2026-12-31T15:10:00.000Z',
   },
   {
     id: 'bk-1002',
+    order_type: 'rental',
+    payment_method: 'cash_on_delivery',
+    fulfillment_mode: 'pickup',
+    shipping_address: null,
+    dispatch_note: 'Elephant door ramp & 125A power panel prepped.',
     listing_id: 'lst-studio-mumbai',
     listing_title: 'Stage 4 Soundproof 3-Wall Cyclorama & Motorized Grid (4,200 sq.ft)',
     listing_kind: 'facility',
@@ -410,7 +464,7 @@ export const DEMO_BOOKINGS: BookingRecord[] = [
       'Automotive EV launch film with 1 SUV on the cyclorama floor. Require fresh matte dark-grey cyc paint and 125A 3-phase power connection for SkyPanels.',
     status: 'accepted_confirmed',
     ...calculateBookingQuoteBreakdown(7600000), // ₹76,000
-    payment_status: 'beta_test',
+    payment_status: 'cod_pending',
     checklist: [
       {
         item: 'Recce & floor power load requirement confirmed',
@@ -433,22 +487,27 @@ export const DEMO_BOOKINGS: BookingRecord[] = [
         to: 'requested',
         by_role: 'customer',
         by_name: 'Ananya Sharma (Good Morning Films)',
-        at: '2026-11-25T14:20:00.000Z',
+        at: '2026-12-28T14:20:00.000Z',
         note: 'Need vehicle drive-in access at 5 AM.',
       },
       {
         to: 'accepted_confirmed',
         by_role: 'provider',
         by_name: DEMO_USER.studioName,
-        at: '2026-11-25T16:45:00.000Z',
+        at: '2026-12-28T16:45:00.000Z',
         note: 'Accepted & confirmed. Dates automatically locked on Stage 4 calendar.',
       },
     ],
     review: null,
-    created_at: '2026-11-25T14:20:00.000Z',
+    created_at: '2026-12-28T14:20:00.000Z',
   },
   {
     id: 'bk-1003',
+    order_type: 'rental',
+    payment_method: 'cash_on_delivery',
+    fulfillment_mode: 'delivery',
+    shipping_address: 'Mandwa Jetty / Alibaug Unit Basecamp',
+    dispatch_note: null,
     listing_id: 'lst-alexa-mumbai',
     listing_title: 'ARRI Alexa Mini LF Production Pack (LPL + PL Mount, 3x 1TB Codex)',
     listing_kind: 'equipment_hire',
@@ -464,69 +523,75 @@ export const DEMO_BOOKINGS: BookingRecord[] = [
       '3-day music video shoot in Alibaug. Need Alexa Mini LF body with LPL mount, 3x 1TB Codex drives, and 2 camera attendants.',
     status: 'requested',
     ...calculateBookingQuoteBreakdown(7200000), // ₹72,000
-    payment_status: 'beta_test',
+    payment_status: 'cod_pending',
     checklist: buildDefaultChecklist('equipment_hire'),
     events: [
       {
         to: 'requested',
         by_role: 'customer',
         by_name: 'Meera Krishnan (Red Chillies Line Producer)',
-        at: '2026-11-27T07:30:00.000Z',
+        at: '2026-12-29T07:30:00.000Z',
         note: 'Please confirm availability for 3-day Alibaug schedule.',
       },
     ],
     review: null,
-    created_at: '2026-11-27T07:30:00.000Z',
+    created_at: '2026-12-29T07:30:00.000Z',
   },
   {
     id: 'bk-1004',
+    order_type: 'rental',
+    payment_method: 'cash_on_delivery',
+    fulfillment_mode: 'delivery',
+    shipping_address: 'Indiranagar 100ft Road Studio, Bengaluru',
+    dispatch_note: 'DOP arrived on set with Sekonic meter & lookbook LUTs.',
     listing_id: 'lst-dop-bengaluru',
-    listing_title: 'Kabir Sen — Director of Photography (Commercials, Music Videos & Docu-Series)',
+    listing_title:
+      'Kabir Sen — Director of Photography (Commercials, Music Videos & Docu-Series)',
     listing_kind: 'professional',
     listing_category_label: 'Cinematographers / DOP',
     listing_city: 'Bengaluru',
     owner_slug: 'kabir-sen-isc',
     customer_name: `${DEMO_USER.name} (${DEMO_USER.studioName})`,
     provider_name: 'Kabir Sen ISC Associate',
-    start_date: getFutureDate(11),
-    end_date: getFutureDate(12),
+    start_date: getFutureDate(0),
+    end_date: getFutureDate(1),
     days_count: 2,
     brief:
       '2-day fintech brand commercial in Bengaluru. Shooting on ARRI Alexa 35 with Cooke Anamorphic lenses.',
     status: 'delivered',
     ...calculateBookingQuoteBreakdown(9000000), // ₹90,000
-    payment_status: 'beta_test',
+    payment_status: 'cod_collected',
     checklist: buildDefaultChecklist('professional'),
     events: [
       {
         to: 'requested',
         by_role: 'customer',
         by_name: `${DEMO_USER.name} (${DEMO_USER.studioName})`,
-        at: '2026-11-24T09:00:00.000Z',
+        at: '2026-12-26T09:00:00.000Z',
         note: '2-day TVC shoot in Bengaluru.',
       },
       {
         to: 'accepted_confirmed',
         by_role: 'provider',
         by_name: 'Kabir Sen ISC Associate',
-        at: '2026-11-24T11:30:00.000Z',
+        at: '2026-12-26T11:30:00.000Z',
         note: 'Dates confirmed on calendar.',
       },
       {
         to: 'delivered',
         by_role: 'provider',
         by_name: 'Kabir Sen ISC Associate',
-        at: '2026-11-26T18:00:00.000Z',
+        at: '2026-12-31T18:00:00.000Z',
         note: 'Pre-light LUTs, shot list & gear manifest delivered.',
       },
     ],
     review: null,
-    created_at: '2026-11-24T09:00:00.000Z',
+    created_at: '2026-12-26T09:00:00.000Z',
   },
 ];
 
 export const DEMO_SHORTLIST: string[] = [
   'lst-fx6-mumbai',
+  'lst-sale-cooke',
   'lst-studio-mumbai',
-  'lst-dop-bengaluru',
 ];

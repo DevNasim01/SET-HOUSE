@@ -10,11 +10,12 @@ import {
   CheckCircle2,
   XCircle,
   Search,
+  PackageCheck,
 } from 'lucide-react';
 import {
   BookingRecord,
   BookingStatus,
-  BOOKING_STATUS_LABELS,
+  getStatusLabel,
   formatINR,
 } from '@/lib/rules';
 import { Button } from '@/components/ui/button';
@@ -45,6 +46,9 @@ export default function BookingsPage() {
   const { stopLoader } = useApp();
   const [bookings, setBookings] = useState<BookingRecord[] | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('all');
+  const [typeFilter, setTypeFilter] = useState<'all' | 'rental' | 'purchase'>(
+    'all'
+  );
 
   useEffect(() => {
     fetch('/api/bookings')
@@ -58,6 +62,10 @@ export default function BookingsPage() {
   }, [stopLoader]);
 
   const filtered = (bookings || []).filter((b) => {
+    const orderType =
+      b.order_type ||
+      (b.listing_kind === 'equipment_sale' ? 'purchase' : 'rental');
+    if (typeFilter !== 'all' && orderType !== typeFilter) return false;
     if (statusFilter === 'all') return true;
     return b.status === statusFilter;
   });
@@ -67,11 +75,12 @@ export default function BookingsPage() {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-            My Bookings & Status
+            My Bookings & Purchase Orders
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Track your shoot booking requests through Request → Accept & Confirm
-            → Delivered → In Progress → Completion.
+            Track rental bookings (Request → Accept & Confirm → Delivered → In
+            Progress → Completion) and COD equipment purchases (Book Request →
+            Delivered).
           </p>
         </div>
 
@@ -83,29 +92,54 @@ export default function BookingsPage() {
         </Link>
       </div>
 
-      {/* 5-Stage Status Filter Tabs */}
-      <div className="flex flex-wrap items-center gap-1.5 border-b border-[#1E2633] pb-3">
-        {[
-          { key: 'all', label: 'All Bookings' },
-          { key: 'requested', label: 'Request' },
-          { key: 'accepted_confirmed', label: 'Accept & Confirm' },
-          { key: 'delivered', label: 'Delivered' },
-          { key: 'in_progress', label: 'In Progress' },
-          { key: 'completed', label: 'Completion' },
-        ].map((tab) => (
-          <button
-            key={tab.key}
-            type="button"
-            onClick={() => setStatusFilter(tab.key)}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
-              statusFilter === tab.key
-                ? 'bg-[#1C2534] text-white font-semibold border border-amber-500/40'
-                : 'text-slate-400 hover:bg-[#141A24] hover:text-slate-200'
-            }`}
-          >
-            {tab.label}
-          </button>
-        ))}
+      {/* Order Type + Stage Filter Bars */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#1E2633] pb-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {[
+            { key: 'all', label: 'All' },
+            { key: 'requested', label: 'Request / Book Request' },
+            { key: 'accepted_confirmed', label: 'Accept & Confirm' },
+            { key: 'delivered', label: 'Delivered' },
+            { key: 'in_progress', label: 'In Progress' },
+            { key: 'completed', label: 'Completion' },
+          ].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              onClick={() => setStatusFilter(tab.key)}
+              className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap shrink-0 ${
+                statusFilter === tab.key
+                  ? 'bg-[#1C2534] text-white font-semibold border border-amber-500/40'
+                  : 'text-slate-400 hover:bg-[#141A24] hover:text-slate-200'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="inline-flex rounded-lg border border-[#242E3D] bg-[#0A0D12] p-0.5">
+          {[
+            { key: 'all', label: 'All Orders' },
+            { key: 'rental', label: 'Hire & Crew' },
+            { key: 'purchase', label: 'Purchases' },
+          ].map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() =>
+                setTypeFilter(t.key as 'all' | 'rental' | 'purchase')
+              }
+              className={`rounded-md px-2.5 py-1 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                typeFilter === t.key
+                  ? 'bg-amber-500 text-[#0A0D12]'
+                  : 'text-slate-400 hover:text-white'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {bookings === null ? (
@@ -115,24 +149,29 @@ export default function BookingsPage() {
           <CalendarCheck2 className="mx-auto h-10 w-10 text-slate-500" />
           <div className="space-y-1">
             <h2 className="text-lg font-bold text-white">
-              No bookings in this status yet
+              No orders match this filter yet
             </h2>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
-              Open any gear, crew, or studio listing on Explore and select
-              available dates on the calendar to send a booking request.
+              Open any rental listing to pick shoot dates or open equipment for
+              sale to place a Cash on Delivery Book Request.
             </p>
           </div>
           <Link href="/">
             <Button>
               <Search className="h-4 w-4" />
-              Browse Listings to Book
+              Browse Listings
             </Button>
           </Link>
         </Card>
       ) : (
         <ul className="space-y-3">
           {filtered.map((b) => {
+            const orderType =
+              b.order_type ||
+              (b.listing_kind === 'equipment_sale' ? 'purchase' : 'rental');
+            const isPurchase = orderType === 'purchase';
             const statusTone = STATUS_TONES[b.status] || 'text-slate-300';
+
             return (
               <motion.li
                 key={b.id}
@@ -147,9 +186,15 @@ export default function BookingsPage() {
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
                       <span className="font-mono text-slate-500">#{b.id}</span>
                       <span aria-hidden="true">·</span>
-                      <span className="text-amber-400 font-medium">
-                        {b.listing_category_label}
+                      <span
+                        className={`font-semibold ${
+                          isPurchase ? 'text-orange-400' : 'text-amber-400'
+                        }`}
+                      >
+                        {isPurchase ? 'Purchase Order · COD' : 'Rental · COD'}
                       </span>
+                      <span aria-hidden="true">·</span>
+                      <span>{b.listing_category_label}</span>
                       <span aria-hidden="true">·</span>
                       <span>{b.listing_city}</span>
                     </div>
@@ -159,30 +204,42 @@ export default function BookingsPage() {
                     </h2>
 
                     <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-                      <span>Provider: {b.provider_name}</span>
-                      <span aria-hidden="true">·</span>
-                      <span className="font-mono text-slate-300 tabular-nums">
-                        {formatDateShort(b.start_date)}
-                        {b.end_date !== b.start_date
-                          ? ` – ${formatDateShort(b.end_date)}`
-                          : ''}{' '}
-                        ({b.days_count} {b.days_count === 1 ? 'day' : 'days'})
+                      <span>
+                        {isPurchase ? 'Seller' : 'Provider'}: {b.provider_name}
                       </span>
+                      <span aria-hidden="true">·</span>
+                      {isPurchase ? (
+                        <span className="text-slate-300 truncate max-w-md">
+                          Ship to: {b.shipping_address || b.listing_city}
+                        </span>
+                      ) : (
+                        <span className="font-mono text-slate-300 tabular-nums">
+                          {formatDateShort(b.start_date)}
+                          {b.end_date !== b.start_date
+                            ? ` – ${formatDateShort(b.end_date)}`
+                            : ''}{' '}
+                          ({b.days_count}{' '}
+                          {b.days_count === 1 ? 'day' : 'days'})
+                        </span>
+                      )}
                     </div>
                   </div>
 
                   <div className="flex items-center justify-between gap-4 border-t border-[#1E2633] pt-3 sm:flex-col sm:items-end sm:border-0 sm:pt-0">
                     <div className="flex items-center gap-1.5 text-xs font-semibold">
                       {b.status === 'completed' ||
-                      b.status === 'accepted_confirmed' ? (
+                      b.status === 'accepted_confirmed' ||
+                      (isPurchase && b.status === 'delivered') ? (
                         <CheckCircle2 className="h-3.5 w-3.5 text-emerald-400" />
                       ) : b.status === 'cancelled' ? (
                         <XCircle className="h-3.5 w-3.5 text-slate-500" />
+                      ) : isPurchase ? (
+                        <PackageCheck className="h-3.5 w-3.5 text-amber-400" />
                       ) : (
                         <Clock className="h-3.5 w-3.5 text-amber-400" />
                       )}
                       <span className={statusTone}>
-                        {BOOKING_STATUS_LABELS[b.status]}
+                        {getStatusLabel(b.status, orderType)}
                       </span>
                     </div>
 

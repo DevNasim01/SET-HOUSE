@@ -9,18 +9,31 @@ export async function GET() {
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    if (!body.listing_id || !body.start_date) {
+    if (!body || typeof body.listing_id !== 'string' || !body.listing_id.trim()) {
       return NextResponse.json(
-        { detail: 'Please select a listing and shoot dates.' },
+        { detail: 'Please select a valid listing.' },
         { status: 400 }
       );
     }
+
+    const fulfillment_mode =
+      body.fulfillment_mode === 'pickup' ? 'pickup' : 'delivery';
+
     const created = await createBooking({
-      listing_id: String(body.listing_id),
-      start_date: String(body.start_date),
-      end_date: String(body.end_date || body.start_date),
-      brief: String(body.brief || ''),
-      customer_name: body.customer_name,
+      listing_id: body.listing_id.trim(),
+      start_date: typeof body.start_date === 'string' ? body.start_date : undefined,
+      end_date:
+        typeof body.end_date === 'string'
+          ? body.end_date
+          : typeof body.start_date === 'string'
+            ? body.start_date
+            : undefined,
+      brief: typeof body.brief === 'string' ? body.brief : '',
+      customer_name:
+        typeof body.customer_name === 'string' ? body.customer_name : undefined,
+      fulfillment_mode,
+      shipping_address:
+        typeof body.shipping_address === 'string' ? body.shipping_address : null,
     });
     return NextResponse.json(created, { status: 201 });
   } catch (err) {
