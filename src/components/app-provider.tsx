@@ -10,6 +10,7 @@ import React, {
   Suspense,
 } from 'react';
 import { usePathname, useSearchParams } from 'next/navigation';
+import { useUser } from '@clerk/nextjs';
 import { motion, AnimatePresence } from 'motion/react';
 import { CheckCircle2, AlertTriangle, Info, X } from 'lucide-react';
 import {
@@ -19,6 +20,7 @@ import {
   INDIAN_CITIES,
 } from '@/lib/taxonomy';
 import { CURRENT_USER, CurrentUserProfile } from '@/lib/current-user';
+import { slugifyOwnerName } from '@/lib/clerk-config';
 
 export type ToastTone = 'success' | 'error' | 'info';
 
@@ -37,6 +39,8 @@ interface TaxonomyData {
 
 interface AppContextValue {
   currentUser: CurrentUserProfile;
+  clerkEnabled: boolean;
+  isAuthenticated: boolean;
   taxonomy: TaxonomyData;
   toast: (text: string, tone?: ToastTone) => void;
   startLoader: () => void;
@@ -53,6 +57,8 @@ const DEFAULT_TAXONOMY: TaxonomyData = {
 
 const AppContext = createContext<AppContextValue>({
   currentUser: CURRENT_USER,
+  clerkEnabled: false,
+  isAuthenticated: false,
   taxonomy: DEFAULT_TAXONOMY,
   toast: () => {},
   startLoader: () => {},
@@ -108,7 +114,65 @@ function RouteChangeDetector({
   return null;
 }
 
-export function AppProvider({ children }: { children: React.ReactNode }) {
+function ClerkUserSync({
+  onSync,
+}: {
+  onSync: (user: CurrentUserProfile, signedIn: boolean) => void;
+}) {
+  const { isLoaded, isSignedIn, user } = useUser();
+
+  useEffect(() => {
+    if (!isLoaded) return;
+    if (!isSignedIn || !user) {
+      onSync(CURRENT_USER, false);
+      return;
+    }
+
+    const name =
+      user.fullName?.trim() ||
+      [user.firstName, user.lastName].filter(Boolean).join(' ').trim() ||
+      user.username ||
+      'SetHouse Member';
+    const email =
+      user.primaryEmailAddress?.emailAddress ||
+      user.emailAddresses?.[0]?.emailAddress ||
+      '';
+
+    onSync(
+      {
+        id: user.id,
+        slug: slugifyOwnerName(user.username || name || user.id),
+        name,
+        studioName: name,
+        city: 'Mumbai',
+        email,
+        bio: 'Verified SetHouse member.',
+      },
+      true
+    );
+  }, [isLoaded, isSignedIn, user, onSync]);
+
+  return null;
+}
+
+export function AppProvider({
+  children,
+  clerkEnabled = false,
+}: {
+  children: React.ReactNode;
+  clerkEnabled?: boolean;
+}) {
+  const [resolvedUser, setResolvedUser] =
+    useState<CurrentUserProfile>(CURRENT_USER);
+  const [isAuthenticated, setIsAuthenticated] = useState(false);
+
+  const handleSyncUser = useCallback(
+    (nextUser: CurrentUserProfile, signedIn: boolean) => {
+      setResolvedUser(nextUser);
+      setIsAuthenticated(signedIn);
+    },
+    []
+  );
   const [taxonomy, setTaxonomy] = useState<TaxonomyData>(DEFAULT_TAXONOMY);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [progress, setProgress] = useState<number>(0);
@@ -164,7 +228,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider
       value={{
-        currentUser: CURRENT_USER,
+        currentUser: resolvedUser,
+        clerkEnabled,
+        isAuthenticated,
         taxonomy,
         toast,
         startLoader,
@@ -172,6 +238,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         isNavigating: visible,
       }}
     >
+      {clerkEnabled && <ClerkUserSync onSync={handleSyncUser} />}
       <Suspense fallback={null}>
         <RouteChangeDetector
           onRouteStart={startLoader}

@@ -20,33 +20,14 @@ import {
   getStagesForOrderType,
   getStatusLabel,
   formatINR,
+  formatDateReadable,
+  formatDateTimeReadable,
 } from '@/lib/rules';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/components/app-provider';
-
-function formatDateReadable(dateStr: string): string {
-  const d = new Date(dateStr + 'T00:00:00Z');
-  if (isNaN(d.getTime())) return dateStr;
-  return d.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
-function formatDateTimeReadable(isoStr: string): string {
-  const d = new Date(isoStr);
-  if (isNaN(d.getTime())) return isoStr;
-  return d.toLocaleString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    hour: 'numeric',
-    minute: '2-digit',
-  });
-}
 
 export default function BookingDetailPage() {
   const params = useParams<{ id: string }>();
@@ -68,7 +49,9 @@ export default function BookingDetailPage() {
 
   useEffect(() => {
     if (!id) return;
-    fetch(`/api/bookings/${id}`)
+    const controller = new AbortController();
+
+    fetch(`/api/bookings/${id}`, { signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw new Error('Order not found');
         return r.json();
@@ -76,13 +59,20 @@ export default function BookingDetailPage() {
       .then((data: BookingRecord) => {
         setBooking(data);
       })
-      .catch((err) => {
-        setError(err.message || 'Could not load order.');
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setError(
+          err instanceof Error ? err.message : 'Could not load order.'
+        );
       })
       .finally(() => {
-        setLoading(false);
-        stopLoader();
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          stopLoader();
+        }
       });
+
+    return () => controller.abort();
   }, [id, stopLoader]);
 
   async function handleAction(
@@ -139,14 +129,20 @@ export default function BookingDetailPage() {
           done,
         }),
       });
-      if (res.ok) {
-        const updated = await res.json();
-        setBooking(updated);
-        toast(
-          done ? 'Checklist item marked done' : 'Checklist item reopened',
-          'info'
-        );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Could not update checklist.');
       }
+      setBooking(data);
+      toast(
+        done ? 'Checklist item marked done' : 'Checklist item reopened',
+        'info'
+      );
+    } catch (err) {
+      toast(
+        err instanceof Error ? err.message : 'Could not update checklist.',
+        'error'
+      );
     } finally {
       setChecklistBusyItem(null);
     }
@@ -167,11 +163,17 @@ export default function BookingDetailPage() {
           comment: reviewComment,
         }),
       });
-      if (res.ok) {
-        const updated = await res.json();
-        setBooking(updated);
-        toast('Review submitted! Thank you.');
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Could not submit review.');
       }
+      setBooking(data);
+      toast('Review submitted! Thank you.');
+    } catch (err) {
+      toast(
+        err instanceof Error ? err.message : 'Could not submit review.',
+        'error'
+      );
     } finally {
       setSubmittingReview(false);
       stopLoader();

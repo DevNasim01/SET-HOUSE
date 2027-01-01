@@ -202,6 +202,112 @@ export function isSafeMediaSource(src: string): boolean {
   return /^[a-zA-Z0-9][a-zA-Z0-9_./-]*$/.test(trimmed);
 }
 
+export function isCloudinarySampleId(publicId: string): boolean {
+  const trimmed = publicId.trim();
+  return /^cld-sample(-\d+)?$/i.test(trimmed) || /^sample$/i.test(trimmed);
+}
+
+export function extractCloudinaryPublicIdFromUrl(
+  rawUrl: string,
+  expectedCloudName?: string | null
+): string | null {
+  const trimmed = typeof rawUrl === 'string' ? rawUrl.trim() : '';
+  if (!trimmed || !isSafeMediaSource(trimmed)) return null;
+
+  if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
+    return trimmed;
+  }
+
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.hostname !== 'res.cloudinary.com') {
+      return null;
+    }
+
+    const segments = parsed.pathname.split('/').filter(Boolean);
+    if (segments.length < 4) return null;
+
+    const cloudName = decodeURIComponent(segments[0]);
+    if (expectedCloudName && cloudName !== expectedCloudName) {
+      return null;
+    }
+
+    const uploadIdx = segments.indexOf('upload');
+    if (uploadIdx === -1 || uploadIdx + 1 >= segments.length) {
+      return null;
+    }
+
+    const afterUpload = segments.slice(uploadIdx + 1);
+    const versionIdx = afterUpload.findIndex((seg) => /^v\d+$/.test(seg));
+
+    let idSegments: string[];
+    if (versionIdx !== -1) {
+      idSegments = afterUpload.slice(versionIdx + 1);
+    } else {
+      let startIdx = 0;
+      while (
+        startIdx < afterUpload.length - 1 &&
+        (afterUpload[startIdx].includes(',') ||
+          /^[a-z]{1,3}_[^/]+$/.test(afterUpload[startIdx]))
+      ) {
+        startIdx++;
+      }
+      idSegments = afterUpload.slice(startIdx);
+    }
+
+    if (idSegments.length === 0) return null;
+    const joined = idSegments.map((s) => decodeURIComponent(s)).join('/');
+    const withoutExt = joined.replace(/\.[^/.]+$/, '');
+    if (!withoutExt || withoutExt.includes('..')) return null;
+
+    return withoutExt;
+  } catch {
+    return null;
+  }
+}
+
+export function collectListingCloudinaryPublicIds(
+  media: ListingMediaItem[] | undefined | null,
+  coverUrl: string | undefined | null,
+  expectedCloudName?: string | null
+): string[] {
+  const ids = new Set<string>();
+
+  if (Array.isArray(media)) {
+    for (const item of media) {
+      if (!item) continue;
+      const fromPublicId =
+        typeof item.public_id === 'string' && item.public_id.trim()
+          ? extractCloudinaryPublicIdFromUrl(
+              item.public_id.trim(),
+              expectedCloudName
+            )
+          : null;
+      const fromUrl =
+        typeof item.url === 'string'
+          ? extractCloudinaryPublicIdFromUrl(item.url, expectedCloudName)
+          : null;
+
+      const candidate = fromPublicId || fromUrl;
+      if (candidate && !isCloudinarySampleId(candidate)) {
+        ids.add(candidate);
+      }
+    }
+  }
+
+  if (typeof coverUrl === 'string' && coverUrl.trim()) {
+    const fromCover = extractCloudinaryPublicIdFromUrl(
+      coverUrl,
+      expectedCloudName
+    );
+    if (fromCover && !isCloudinarySampleId(fromCover)) {
+      ids.add(fromCover);
+    }
+  }
+
+  return Array.from(ids);
+}
+
 export function normalizeListingMedia(
   media: ListingMediaItem[] | undefined,
   coverUrl: string | null | undefined,
@@ -218,6 +324,10 @@ export function normalizeListingMedia(
       const trimmedUrl = item.url.trim();
       if (!isSafeMediaSource(trimmedUrl) || seen.has(trimmedUrl)) continue;
       seen.add(trimmedUrl);
+      const inferredPublicId =
+        typeof item.public_id === 'string' && item.public_id.trim()
+          ? item.public_id.trim()
+          : extractCloudinaryPublicIdFromUrl(trimmedUrl);
       safeItems.push({
         id:
           typeof item.id === 'string' && item.id.trim()
@@ -225,12 +335,7 @@ export function normalizeListingMedia(
             : `${listingId}-m${safeItems.length + 1}`,
         kind: item.kind === 'video' ? 'video' : 'photo',
         url: trimmedUrl,
-        public_id:
-          typeof item.public_id === 'string' && item.public_id.trim()
-            ? item.public_id.trim()
-            : !trimmedUrl.startsWith('http')
-              ? trimmedUrl
-              : null,
+        public_id: inferredPublicId || null,
         caption:
           typeof item.caption === 'string' && item.caption.trim()
             ? item.caption.trim()
@@ -251,7 +356,7 @@ export function normalizeListingMedia(
       id: `${listingId}-m1`,
       kind: 'photo',
       url: trimmed,
-      public_id: !trimmed.startsWith('http') ? trimmed : null,
+      public_id: extractCloudinaryPublicIdFromUrl(trimmed),
       caption: title.trim(),
     });
   }
@@ -301,6 +406,29 @@ export function formatINR(paise: number | null | undefined): string {
       maximumFractionDigits: 2,
     })
   );
+}
+
+export function formatDateReadable(dateStr: string): string {
+  if (!dateStr) return '';
+  const d = new Date(dateStr + 'T00:00:00Z');
+  if (isNaN(d.getTime())) return dateStr;
+  return d.toLocaleDateString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  });
+}
+
+export function formatDateTimeReadable(isoStr: string): string {
+  if (!isoStr) return '';
+  const d = new Date(isoStr);
+  if (isNaN(d.getTime())) return isoStr;
+  return d.toLocaleString('en-IN', {
+    day: 'numeric',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 export function calculateDaysBetween(

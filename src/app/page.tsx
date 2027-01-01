@@ -5,7 +5,6 @@ import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import Link from 'next/link';
 import { motion } from 'motion/react';
 import {
-  Search,
   MapPin,
   SlidersHorizontal,
   ArrowLeft,
@@ -13,13 +12,29 @@ import {
   Pause,
   PlusCircle,
   RotateCcw,
+  ArrowUpDown,
 } from 'lucide-react';
-import { ListingRecord } from '@/lib/rules';
-import { SearchInterpretation, INDIAN_CITIES } from '@/lib/taxonomy';
+import { ListingRecord, toLocalISODate } from '@/lib/rules';
+import { SearchInterpretation, ListingKind } from '@/lib/taxonomy';
 import { ListingCard } from '@/components/listing-card';
+import { SearchCombobox } from '@/components/search-combobox';
+import { CityCombobox } from '@/components/city-combobox';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Card } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { ListingGridSkeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/components/app-provider';
 
@@ -129,7 +144,9 @@ function HighlightsCarousel({
             onClick={() => setIndex(i)}
             aria-label={`Show ${h.title}`}
             className={`h-1.5 rounded-full transition-all cursor-pointer ${
-              i === index ? 'w-7 bg-amber-400' : 'w-3 bg-slate-700 hover:bg-slate-500'
+              i === index
+                ? 'w-7 bg-amber-400'
+                : 'w-3 bg-slate-700 hover:bg-slate-500'
             }`}
           />
         ))}
@@ -150,6 +167,12 @@ function HomeContent() {
   const categoryParam = searchParams.get('category') || '';
   const sortParam = searchParams.get('sort') || 'relevant';
 
+  const maxPriceParam = searchParams.get('max_price') || '';
+  const minRatingParam = searchParams.get('min_rating') || '';
+  const verifiedParam = searchParams.get('verified') === '1';
+  const conditionParam = searchParams.get('condition') || '';
+  const availableFromParam = searchParams.get('available_from') || '';
+
   const [queryInput, setQueryInput] = useState(qParam);
   const [cityInput, setCityInput] = useState(cityParam);
   const [interpretations, setInterpretations] = useState<
@@ -161,20 +184,13 @@ function HomeContent() {
   const [listingError, setListingError] = useState<string>('');
   const [filtersOpen, setFiltersOpen] = useState<boolean>(false);
 
-  const [maxPrice, setMaxPrice] = useState(searchParams.get('max_price') || '');
-  const [minRating, setMinRating] = useState(
-    searchParams.get('min_rating') || ''
-  );
-  const [verifiedOnly, setVerifiedOnly] = useState(
-    searchParams.get('verified') === '1'
-  );
-  const [condition, setCondition] = useState(
-    searchParams.get('condition') || ''
-  );
-  const [availableFrom, setAvailableFrom] = useState(
-    searchParams.get('available_from') || ''
-  );
+  const [maxPrice, setMaxPrice] = useState(maxPriceParam);
+  const [minRating, setMinRating] = useState(minRatingParam);
+  const [verifiedOnly, setVerifiedOnly] = useState(verifiedParam);
+  const [condition, setCondition] = useState(conditionParam);
+  const [availableFrom, setAvailableFrom] = useState(availableFromParam);
   const [geoStatus, setGeoStatus] = useState<string>('');
+  const [retryToken, setRetryToken] = useState(0);
 
   const updateUrlParams = useCallback(
     (updates: Record<string, string | null>) => {
@@ -196,19 +212,14 @@ function HomeContent() {
 
   // Interpret query when q is set without a locked category
   useEffect(() => {
-    let cancelled = false;
-    if (!qParam || categoryParam) {
-      Promise.resolve().then(() => {
-        if (!cancelled) setInterpretations(null);
-      });
-      return () => {
-        cancelled = true;
-      };
-    }
-    fetch(`/api/search/interpret?q=${encodeURIComponent(qParam)}`)
-      .then((r) => r.json())
+    if (!qParam || categoryParam) return;
+    const controller = new AbortController();
+
+    fetch(`/api/search/interpret?q=${encodeURIComponent(qParam)}`, {
+      signal: controller.signal,
+    })
+      .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Interpret failed'))))
       .then((data) => {
-        if (cancelled) return;
         if (data.detected_city && !cityParam) {
           setQueryInput(data.cleanedQuery);
           setCityInput(data.detected_city);
@@ -228,18 +239,19 @@ function HomeContent() {
           setInterpretations(data.interpretations || []);
         }
       })
-      .catch(() => {
-        if (!cancelled) setInterpretations([]);
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setInterpretations([]);
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [qParam, categoryParam, cityParam, updateUrlParams]);
 
-  // Fetch listings matching current parameters
+  // Fetch listings matching current parameters with AbortController
   useEffect(() => {
-    let cancelled = false;
+    const controller = new AbortController();
 
     const params = new URLSearchParams();
     params.set('sort', sortParam);
@@ -248,20 +260,13 @@ function HomeContent() {
     if (qParam && !categoryParam) params.set('q', qParam);
     if (cityParam) params.set('city', cityParam);
 
-    for (const key of [
-      'max_price',
-      'min_rating',
-      'condition',
-      'available_from',
-    ]) {
-      const val = searchParams.get(key);
-      if (val) params.set(key, val);
-    }
-    if (searchParams.get('verified') === '1') {
-      params.set('verified_only', 'true');
-    }
+    if (maxPriceParam) params.set('max_price', maxPriceParam);
+    if (minRatingParam) params.set('min_rating', minRatingParam);
+    if (conditionParam) params.set('condition', conditionParam);
+    if (availableFromParam) params.set('available_from', availableFromParam);
+    if (verifiedParam) params.set('verified_only', 'true');
 
-    fetch(`/api/listings?${params.toString()}`)
+    fetch(`/api/listings?${params.toString()}`, { signal: controller.signal })
       .then(async (r) => {
         const data = await r.json();
         if (!r.ok) {
@@ -270,13 +275,12 @@ function HomeContent() {
         return data;
       })
       .then((data) => {
-        if (cancelled) return;
         setListings(data.results || []);
         setTotalCount(data.total || 0);
         setListingError('');
       })
       .catch((err: unknown) => {
-        if (cancelled) return;
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         setListings([]);
         setTotalCount(0);
         setListingError(
@@ -286,14 +290,14 @@ function HomeContent() {
         );
       })
       .finally(() => {
-        if (!cancelled) {
+        if (!controller.signal.aborted) {
           setLoading(false);
           stopLoader();
         }
       });
 
     return () => {
-      cancelled = true;
+      controller.abort();
     };
   }, [
     qParam,
@@ -301,7 +305,12 @@ function HomeContent() {
     kindParam,
     categoryParam,
     sortParam,
-    searchParams,
+    maxPriceParam,
+    minRatingParam,
+    verifiedParam,
+    conditionParam,
+    availableFromParam,
+    retryToken,
     stopLoader,
   ]);
 
@@ -324,6 +333,7 @@ function HomeContent() {
     setVerifiedOnly(false);
     setCondition('');
     setAvailableFrom('');
+    setFiltersOpen(false);
     updateUrlParams({
       q: null,
       city: null,
@@ -337,9 +347,20 @@ function HomeContent() {
     });
   }
 
+  const activeFiltersCount = [
+    maxPriceParam,
+    minRatingParam,
+    verifiedParam ? '1' : '',
+    conditionParam,
+    availableFromParam,
+  ].filter(Boolean).length;
+
   const hasActiveSearch = Boolean(
-    qParam || categoryParam || kindParam || cityParam
+    qParam || categoryParam || kindParam || cityParam || activeFiltersCount > 0
   );
+
+  const activeInterpretations =
+    qParam && !categoryParam ? interpretations : null;
 
   return (
     <div className="space-y-8">
@@ -363,40 +384,44 @@ function HomeContent() {
           onSubmit={(e) => handleSearchSubmit(e)}
           className="flex flex-col gap-2 rounded-xl border border-[#242E3D] bg-[#11161F] p-2 shadow-lg sm:flex-row sm:items-center"
         >
-          <div className="relative flex-[2]">
-            <label htmlFor="q" className="sr-only">
-              What do you need?
-            </label>
-            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-            <input
-              id="q"
-              type="text"
-              value={queryInput}
-              onChange={(e) => setQueryInput(e.target.value)}
-              placeholder="Try “FX6”, “Alexa”, “gaffer”, “farmhouse”, “studio”…"
-              className="h-11 w-full rounded-lg bg-transparent pl-10 pr-3 text-base text-slate-100 placeholder:text-slate-500 focus:outline-none"
-            />
-          </div>
+          <SearchCombobox
+            id="q"
+            className="flex-[2]"
+            value={queryInput}
+            onValueChange={setQueryInput}
+            onQuickSearch={(q) => handleSearchSubmit(undefined, q)}
+            onPickInterpretation={(interp, detectedCity) => {
+              const targetCity = detectedCity || cityInput.trim() || null;
+              if (detectedCity) setCityInput(detectedCity);
+              setQueryInput(interp.label);
+              updateUrlParams({
+                q: interp.label,
+                kind: interp.kind,
+                category: interp.category,
+                city: targetCity,
+              });
+            }}
+            onPickQuickKind={(kind: ListingKind, category?: string) => {
+              updateUrlParams({
+                q: null,
+                kind,
+                category: category || null,
+                city: cityInput.trim() || null,
+              });
+            }}
+          />
 
-          <div className="relative flex-1 sm:border-l sm:border-[#242E3D] sm:pl-2">
-            <label htmlFor="city" className="sr-only">
-              City
-            </label>
-            <MapPin className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
-            <input
+          <div className="flex-1 sm:border-l sm:border-[#242E3D] sm:pl-2">
+            <CityCombobox
               id="city"
-              type="text"
-              list="home-cities"
+              variant="hero"
               value={cityInput}
-              onChange={(e) => setCityInput(e.target.value)}
-              placeholder="City (e.g. Mumbai)"
-              className="h-11 w-full rounded-lg bg-transparent pl-10 pr-3 text-base text-slate-100 placeholder:text-slate-500 focus:outline-none"
+              placeholder="All cities"
+              onChange={(nextCity) => {
+                setCityInput(nextCity);
+                updateUrlParams({ city: nextCity || null });
+              }}
             />
-            <datalist id="home-cities">
-              {INDIAN_CITIES.map((c) => (
-                <option key={c} value={c} />
-              ))}
-            </datalist>
           </div>
 
           <Button
@@ -413,8 +438,7 @@ function HomeContent() {
         {/* Quick Search Chips */}
         <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
           {QUICK_CHIPS.map((chip) => {
-            const activeChip =
-              qParam.toLowerCase() === chip.toLowerCase();
+            const activeChip = qParam.toLowerCase() === chip.toLowerCase();
             return (
               <button
                 key={chip}
@@ -447,9 +471,8 @@ function HomeContent() {
       </section>
 
       {/* Semantic Disambiguation Cards ("What did you mean by ...?") */}
-      {interpretations &&
-        interpretations.length > 1 &&
-        !categoryParam && (
+      {activeInterpretations &&
+        activeInterpretations.length > 1 && (
           <motion.section
             initial={{ opacity: 0, y: 8 }}
             animate={{ opacity: 1, y: 0 }}
@@ -465,7 +488,7 @@ function HomeContent() {
             </div>
 
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-              {interpretations.map((interp) => (
+              {activeInterpretations.map((interp) => (
                 <button
                   key={`${interp.kind}-${interp.category}`}
                   type="button"
@@ -496,7 +519,7 @@ function HomeContent() {
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
-            {categoryParam && (
+            {(categoryParam || kindParam) && (
               <Button
                 type="button"
                 variant="outline"
@@ -506,50 +529,218 @@ function HomeContent() {
                 }
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
-                Change category meaning
+                Change category
               </Button>
             )}
 
+            {/* shadcn Select for Sort */}
             <div className="flex items-center gap-2">
-              <label htmlFor="sort-select" className="text-xs text-slate-400">
-                Sort:
-              </label>
-              <select
-                id="sort-select"
-                aria-label="Sort"
+              <Select
                 value={sortParam}
-                onChange={(e) => updateUrlParams({ sort: e.target.value })}
-                className="h-9 rounded-lg border border-[#242E3D] bg-[#11161F] px-3 text-xs font-medium text-slate-200 focus:outline-none focus:border-amber-500"
+                onValueChange={(val) => updateUrlParams({ sort: val })}
               >
-                <option value="relevant">Newest</option>
-                <option value="cheapest">Cheapest</option>
-                <option value="best_rated">Best rated</option>
-                <option value="closest">Closest</option>
-              </select>
+                <SelectTrigger
+                  id="sort-select"
+                  aria-label="Sort listings"
+                  className="h-9 w-[170px] bg-[#11161F] text-xs font-medium"
+                >
+                  <div className="flex min-w-0 items-center gap-1.5 truncate">
+                    <ArrowUpDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
+                    <SelectValue placeholder="Sort by" />
+                  </div>
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="relevant">Newest first</SelectItem>
+                  <SelectItem value="cheapest">Price: Low to High</SelectItem>
+                  <SelectItem value="best_rated">Best rated</SelectItem>
+                  <SelectItem value="closest">Closest hub</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
 
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => setFiltersOpen((o) => !o)}
-              aria-expanded={filtersOpen}
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              Filters
-            </Button>
+            {/* shadcn Popover for Filters */}
+            <Popover open={filtersOpen} onOpenChange={setFiltersOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  type="button"
+                  variant={activeFiltersCount > 0 ? 'secondary' : 'outline'}
+                  size="sm"
+                  aria-expanded={filtersOpen}
+                >
+                  <SlidersHorizontal className="h-3.5 w-3.5" />
+                  Filters
+                  {activeFiltersCount > 0 && (
+                    <Badge variant="default" className="ml-0.5 px-1.5 py-0 text-[10px]">
+                      {activeFiltersCount}
+                    </Badge>
+                  )}
+                </Button>
+              </PopoverTrigger>
+
+              <PopoverContent
+                align="start"
+                className="w-[min(calc(100vw-2rem),460px)] p-5 space-y-4"
+              >
+                <div className="flex items-center justify-between border-b border-[#1E2633] pb-3">
+                  <div>
+                    <h2 className="text-sm font-bold text-white">
+                      Filter Listings
+                    </h2>
+                    <p className="text-xs text-slate-400">
+                      Narrow by budget, shoot date, rating, or gear condition.
+                    </p>
+                  </div>
+                  {activeFiltersCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleClearAll}
+                      className="text-xs font-medium text-amber-400 hover:underline cursor-pointer"
+                    >
+                      Reset all
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="maxp"
+                      className="mb-1.5 block text-xs font-medium text-slate-300"
+                    >
+                      Max budget (₹)
+                    </label>
+                    <Input
+                      id="maxp"
+                      type="number"
+                      min={0}
+                      placeholder="e.g. 25000"
+                      value={maxPrice}
+                      onChange={(e) => setMaxPrice(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="avail"
+                      className="mb-1.5 block text-xs font-medium text-slate-300"
+                    >
+                      Available on date
+                    </label>
+                    <Input
+                      id="avail"
+                      type="date"
+                      min={toLocalISODate()}
+                      value={availableFrom}
+                      onChange={(e) => setAvailableFrom(e.target.value)}
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="minr"
+                      className="mb-1.5 block text-xs font-medium text-slate-300"
+                    >
+                      Minimum rating
+                    </label>
+                    <Select
+                      value={minRating || 'any'}
+                      onValueChange={(val) =>
+                        setMinRating(val === 'any' ? '' : val)
+                      }
+                    >
+                      <SelectTrigger id="minr" aria-label="Minimum rating">
+                        <SelectValue placeholder="Any rating" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="any">Any rating</SelectItem>
+                        <SelectItem value="3">3.0★ and above</SelectItem>
+                        <SelectItem value="4">4.0★ and above</SelectItem>
+                        <SelectItem value="4.5">4.5★ and above</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="cond-filter"
+                      className="mb-1.5 block text-xs font-medium text-slate-300"
+                    >
+                      Sale condition
+                    </label>
+                    <Select
+                      value={condition || 'any'}
+                      onValueChange={(val) =>
+                        setCondition(val === 'any' ? '' : val)
+                      }
+                    >
+                      <SelectTrigger
+                        id="cond-filter"
+                        aria-label="Sale condition"
+                      >
+                        <SelectValue placeholder="Any condition" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="any">Any condition</SelectItem>
+                        <SelectItem value="new">New / Sealed</SelectItem>
+                        <SelectItem value="used">Used / Inspected</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <label className="flex items-center gap-2.5 pt-1 text-sm text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={verifiedOnly}
+                    onChange={(e) => setVerifiedOnly(e.target.checked)}
+                    className="h-4 w-4 rounded accent-emerald-500"
+                  />
+                  <span>SetHouse Verified listings only</span>
+                </label>
+
+                <div className="flex items-center justify-end gap-2 border-t border-[#1E2633] pt-3">
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleClearAll}
+                  >
+                    Clear filters
+                  </Button>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => {
+                      updateUrlParams({
+                        max_price: maxPrice || null,
+                        min_rating: minRating || null,
+                        verified: verifiedOnly ? '1' : null,
+                        available_from: availableFrom || null,
+                        condition: condition || null,
+                      });
+                      setFiltersOpen(false);
+                      toast('Filters applied', 'info');
+                    }}
+                  >
+                    Apply filters
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
 
             <Button
               type="button"
               variant="ghost"
               size="sm"
               onClick={() => {
-                setGeoStatus('Using Mumbai production corridor (Andheri West)');
-                toast('Location set to Mumbai production hub', 'info');
+                setCityInput('Mumbai');
+                setGeoStatus('Mumbai production hub');
+                updateUrlParams({ city: 'Mumbai' });
+                toast('Showing listings in Mumbai production hub', 'info');
               }}
             >
               <MapPin className="h-3.5 w-3.5 text-amber-400" />
-              Use my location
+              Use my hub
             </Button>
 
             {geoStatus && (
@@ -566,128 +757,23 @@ function HomeContent() {
           </div>
         </div>
 
-        {/* Expandable Advanced Filters Drawer */}
-        {filtersOpen && (
-          <Card className="p-4">
-            <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-              <div>
-                <label
-                  htmlFor="maxp"
-                  className="mb-1 block text-xs font-medium text-slate-300"
-                >
-                  Max budget (₹)
-                </label>
-                <Input
-                  id="maxp"
-                  type="number"
-                  min={0}
-                  placeholder="e.g. 25000"
-                  value={maxPrice}
-                  onChange={(e) => setMaxPrice(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="avail"
-                  className="mb-1 block text-xs font-medium text-slate-300"
-                >
-                  Available on date
-                </label>
-                <Input
-                  id="avail"
-                  type="date"
-                  min={new Date().toISOString().slice(0, 10)}
-                  value={availableFrom}
-                  onChange={(e) => setAvailableFrom(e.target.value)}
-                />
-              </div>
-
-              <div>
-                <label
-                  htmlFor="minr"
-                  className="mb-1 block text-xs font-medium text-slate-300"
-                >
-                  Minimum rating
-                </label>
-                <select
-                  id="minr"
-                  value={minRating}
-                  onChange={(e) => setMinRating(e.target.value)}
-                  className="flex h-10 w-full rounded-lg border border-[#242E3D] bg-[#0D1118] px-3 text-sm text-slate-100"
-                >
-                  <option value="">Any rating</option>
-                  <option value="3">3.0★ and above</option>
-                  <option value="4">4.0★ and above</option>
-                  <option value="4.5">4.5★ and above</option>
-                </select>
-              </div>
-
-              <div>
-                <label
-                  htmlFor="cond-filter"
-                  className="mb-1 block text-xs font-medium text-slate-300"
-                >
-                  Sale condition
-                </label>
-                <select
-                  id="cond-filter"
-                  value={condition}
-                  onChange={(e) => setCondition(e.target.value)}
-                  className="flex h-10 w-full rounded-lg border border-[#242E3D] bg-[#0D1118] px-3 text-sm text-slate-100"
-                >
-                  <option value="">Any</option>
-                  <option value="new">New</option>
-                  <option value="used">Used</option>
-                </select>
-              </div>
-
-              <label className="flex items-center gap-2.5 self-end pb-2.5 text-sm text-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={verifiedOnly}
-                  onChange={(e) => setVerifiedOnly(e.target.checked)}
-                  className="h-4 w-4 rounded accent-emerald-500"
-                />
-                <span>SetHouse Verified only</span>
-              </label>
-            </div>
-
-            <div className="mt-4 flex items-center justify-end gap-2 border-t border-[#1E2633] pt-3">
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={handleClearAll}
-              >
-                Clear filters
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => {
-                  updateUrlParams({
-                    max_price: maxPrice || null,
-                    min_rating: minRating || null,
-                    verified: verifiedOnly ? '1' : null,
-                    available_from: availableFrom || null,
-                    condition: condition || null,
-                  });
-                  toast('Filters applied', 'info');
-                }}
-              >
-                Apply filters
-              </Button>
-            </div>
-          </Card>
-        )}
-
         {/* Listings Grid or Loading Skeletons */}
         {loading ? (
           <ListingGridSkeleton count={6} />
         ) : listingError ? (
-          <Card className="p-10 text-center">
+          <Card className="p-10 text-center space-y-4">
             <p className="text-sm text-rose-300">{listingError}</p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setLoading(true);
+                setRetryToken((t) => t + 1);
+              }}
+            >
+              Retry loading
+            </Button>
           </Card>
         ) : listings.length === 0 ? (
           <Card className="p-10 text-center space-y-4">

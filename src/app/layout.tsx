@@ -1,8 +1,12 @@
 import type { Metadata } from 'next';
 import { Plus_Jakarta_Sans, JetBrains_Mono } from 'next/font/google';
+import { ClerkProvider } from '@clerk/nextjs';
 import './globals.css';
 import { AppProvider } from '@/components/app-provider';
 import { Navbar, MobileBottomNav, Footer } from '@/components/navbar';
+import { isClerkConfigured } from '@/lib/clerk-config';
+
+export const dynamic = 'force-dynamic';
 
 const jakarta = Plus_Jakarta_Sans({
   subsets: ['latin'],
@@ -39,6 +43,22 @@ export default function RootLayout({
 }: {
   children: React.ReactNode;
 }) {
+  const clerkEnabled = isClerkConfigured();
+
+  const shell = (
+    <AppProvider clerkEnabled={clerkEnabled}>
+      <Navbar />
+      <main
+        id="main"
+        className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6"
+      >
+        {children}
+      </main>
+      <Footer />
+      <MobileBottomNav />
+    </AppProvider>
+  );
+
   return (
     <html
       lang="en"
@@ -48,17 +68,28 @@ export default function RootLayout({
         suppressHydrationWarning
         className="min-h-screen bg-[#0A0D12] font-sans text-slate-100 antialiased selection:bg-amber-500/30 selection:text-amber-200 flex flex-col"
       >
-        <AppProvider>
-          <Navbar />
-          <main
-            id="main"
-            className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6"
+        {clerkEnabled ? (
+          <ClerkProvider
+            publishableKey={process.env.NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY}
+            signInUrl="/login"
+            signUpUrl="/login?mode=signup"
+            signInFallbackRedirectUrl="/account"
+            signUpFallbackRedirectUrl="/account"
+            appearance={{
+              variables: {
+                colorPrimary: '#f59e0b',
+                colorBackground: '#11161F',
+                colorForeground: '#f1f5f9',
+                colorInput: '#0D1118',
+                colorInputForeground: '#f1f5f9',
+              },
+            }}
           >
-            {children}
-          </main>
-          <Footer />
-          <MobileBottomNav />
-        </AppProvider>
+            {shell}
+          </ClerkProvider>
+        ) : (
+          shell
+        )}
       </body>
     </html>
   );

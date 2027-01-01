@@ -66,7 +66,9 @@ export default function ListingDetailPage() {
 
   useEffect(() => {
     if (!id) return;
-    fetch(`/api/listings/${id}`)
+    const controller = new AbortController();
+
+    fetch(`/api/listings/${id}`, { signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw new Error('Listing not found');
         return r.json();
@@ -74,14 +76,22 @@ export default function ListingDetailPage() {
       .then((data) => {
         setListing(data.listing);
         setShortlisted(Boolean(data.shortlisted));
+        setActivePhotoIdx(0);
       })
-      .catch((err) => {
-        setNotFoundError(err.message || 'Listing unavailable');
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setNotFoundError(
+          err instanceof Error ? err.message : 'Listing unavailable'
+        );
       })
       .finally(() => {
-        setLoading(false);
-        stopLoader();
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          stopLoader();
+        }
       });
+
+    return () => controller.abort();
   }, [id, stopLoader]);
 
   async function handleToggleShortlist() {
@@ -94,12 +104,25 @@ export default function ListingDetailPage() {
         body: JSON.stringify({ type: 'toggle_shortlist' }),
       });
       const data = await res.json();
+      if (!res.ok) {
+        if (res.status === 401) {
+          toast('Please sign in to save listings to your shortlist.', 'info');
+          router.push('/login');
+          return;
+        }
+        throw new Error(data.detail || 'Could not update shortlist.');
+      }
       setShortlisted(Boolean(data.shortlisted));
       toast(
         data.shortlisted
           ? 'Saved to your shortlist'
           : 'Removed from your shortlist',
         'info'
+      );
+    } catch (err) {
+      toast(
+        err instanceof Error ? err.message : 'Could not update shortlist.',
+        'error'
       );
     } finally {
       setTogglingShortlist(false);
@@ -138,6 +161,15 @@ export default function ListingDetailPage() {
         );
         return;
       }
+    }
+
+    if (!brief.trim()) {
+      setBookingError(
+        isPurchase
+          ? 'Please add a short inspection or courier note.'
+          : 'Please add a brief or call sheet note for the provider.'
+      );
+      return;
     }
 
     setBookingError('');
@@ -361,6 +393,7 @@ export default function ListingDetailPage() {
                       <button
                         key={`${photo.url}-${idx}`}
                         type="button"
+                        aria-label={`View photo ${idx + 1}`}
                         onClick={() => setActivePhotoIdx(idx)}
                         className={`relative aspect-[4/3] overflow-hidden rounded-lg border transition-all cursor-pointer ${
                           idx === safeIdx

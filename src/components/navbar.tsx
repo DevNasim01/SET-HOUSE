@@ -3,6 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { ClerkFailed, ClerkLoading, Show, UserButton } from '@clerk/nextjs';
 import {
   Search,
   CalendarCheck2,
@@ -10,9 +11,11 @@ import {
   MessageSquare,
   UserCheck,
 } from 'lucide-react';
+import { useApp } from '@/components/app-provider';
 
 export function Navbar() {
   const pathname = usePathname();
+  const { clerkEnabled } = useApp();
 
   const navLinks = [
     { href: '/', label: 'Explore' },
@@ -21,6 +24,23 @@ export function Navbar() {
     { href: '/messages', label: 'Messages' },
     { href: '/account', label: 'My Account' },
   ];
+
+  const authLinks = (
+    <>
+      <Link
+        href="/login"
+        className="inline-flex h-9 items-center justify-center rounded-lg border border-[#242E3D] bg-[#11161F] px-3 text-xs font-semibold text-slate-200 transition-colors hover:border-amber-500/60 hover:text-white whitespace-nowrap shrink-0"
+      >
+        Sign in
+      </Link>
+      <Link
+        href="/login?mode=signup"
+        className="hidden sm:inline-flex h-9 items-center justify-center rounded-lg border border-[#242E3D] bg-[#151C28] px-3 text-xs font-semibold text-slate-200 transition-colors hover:border-amber-500/60 hover:text-white whitespace-nowrap shrink-0"
+      >
+        Sign up
+      </Link>
+    </>
+  );
 
   return (
     <header className="sticky top-0 z-40 border-b border-[#1E2633] bg-[#0A0D12]/90 backdrop-blur-md">
@@ -64,8 +84,21 @@ export function Navbar() {
           })}
         </nav>
 
-        {/* Zone 3: 1 primary action */}
-        <div className="flex items-center shrink-0">
+        {/* Zone 3: Auth controls + primary action */}
+        <div className="flex items-center gap-2.5 shrink-0">
+          {clerkEnabled ? (
+            <>
+              <ClerkLoading>{authLinks}</ClerkLoading>
+              <ClerkFailed>{authLinks}</ClerkFailed>
+              <Show when="signed-out">{authLinks}</Show>
+              <Show when="signed-in">
+                <UserButton />
+              </Show>
+            </>
+          ) : (
+            authLinks
+          )}
+
           <Link
             href="/listings/new"
             className="inline-flex h-9 items-center justify-center rounded-lg bg-amber-500 px-4 py-2 text-xs font-bold text-[#0A0D12] shadow-sm transition-all duration-150 hover:bg-amber-400 active:scale-[0.98] whitespace-nowrap shrink-0"

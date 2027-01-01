@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatINR,
+  formatDateReadable,
+  formatDateTimeReadable,
   calculateDaysBetween,
   expandDateRange,
   calculateBookingQuoteBreakdown,
@@ -17,6 +19,8 @@ import {
   MAX_LISTING_PHOTOS,
   isSafeMediaSource,
   normalizeListingMedia,
+  extractCloudinaryPublicIdFromUrl,
+  collectListingCloudinaryPublicIds,
   BookingRecord,
   BOOKING_STATUS_LABELS,
 } from './rules';
@@ -26,6 +30,14 @@ test('formatINR formats paise to Indian Rupee string or fallback', () => {
   assert.equal(formatINR(750000), '₹7,500');
   assert.equal(formatINR(2400000), '₹24,000');
   assert.equal(formatINR(null), 'Quote on request');
+});
+
+test('formatDateReadable and formatDateTimeReadable format ISO dates cleanly', () => {
+  assert.equal(formatDateReadable(''), '');
+  assert.ok(formatDateReadable('2026-12-10').includes('2026'));
+  assert.equal(formatDateReadable('invalid-date'), 'invalid-date');
+  assert.equal(formatDateTimeReadable(''), '');
+  assert.ok(formatDateTimeReadable('2026-12-10T10:30:00.000Z').length > 4);
 });
 
 test('calculateDaysBetween and expandDateRange handle single and multi-day ranges', () => {
@@ -155,6 +167,62 @@ test('isSafeMediaSource and normalizeListingMedia enforce max 4 photos and safe 
   );
   assert.equal(normalized.media.length, 4);
   assert.equal(normalized.cover_url, 'cld-sample-1');
+});
+
+test('extractCloudinaryPublicIdFromUrl and collectListingCloudinaryPublicIds handle Cloudinary URLs and skip sample IDs', () => {
+  assert.equal(
+    extractCloudinaryPublicIdFromUrl(
+      'https://res.cloudinary.com/eue7ssql/image/upload/v1735700000/sethouse/listings/fx6-kit-1.jpg',
+      'eue7ssql'
+    ),
+    'sethouse/listings/fx6-kit-1'
+  );
+  assert.equal(
+    extractCloudinaryPublicIdFromUrl(
+      'https://res.cloudinary.com/eue7ssql/image/upload/c_auto,w_800/v1735700000/sethouse/listings/lens_set.webp',
+      'eue7ssql'
+    ),
+    'sethouse/listings/lens_set'
+  );
+  assert.equal(
+    extractCloudinaryPublicIdFromUrl(
+      'https://res.cloudinary.com/othercloud/image/upload/v1/sethouse/listings/fx6.jpg',
+      'eue7ssql'
+    ),
+    null
+  );
+  assert.equal(
+    extractCloudinaryPublicIdFromUrl('https://example.com/photo.jpg', 'eue7ssql'),
+    null
+  );
+
+  const collected = collectListingCloudinaryPublicIds(
+    [
+      {
+        id: 'm1',
+        kind: 'photo',
+        url: 'https://res.cloudinary.com/eue7ssql/image/upload/v123/sethouse/listings/cam-1.jpg',
+        public_id: 'sethouse/listings/cam-1',
+      },
+      {
+        id: 'm2',
+        kind: 'photo',
+        url: 'https://res.cloudinary.com/eue7ssql/image/upload/v123/sethouse/listings/cam-2.png',
+      },
+      {
+        id: 'm3',
+        kind: 'photo',
+        url: 'cld-sample-5',
+        public_id: 'cld-sample-5',
+      },
+    ],
+    'https://res.cloudinary.com/eue7ssql/image/upload/v123/sethouse/listings/cam-1.jpg',
+    'eue7ssql'
+  );
+  assert.deepEqual(collected, [
+    'sethouse/listings/cam-1',
+    'sethouse/listings/cam-2',
+  ]);
 });
 
 function buildSampleBooking(overrides: Partial<BookingRecord> = {}): BookingRecord {

@@ -17,6 +17,7 @@ import {
   BookingStatus,
   getStatusLabel,
   formatINR,
+  formatDateReadable,
 } from '@/lib/rules';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
@@ -32,34 +33,46 @@ const STATUS_TONES: Record<BookingStatus, string> = {
   cancelled: 'text-slate-500',
 };
 
-function formatDateShort(dateStr: string): string {
-  const d = new Date(dateStr + 'T00:00:00Z');
-  if (isNaN(d.getTime())) return dateStr;
-  return d.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
-
 export default function BookingsPage() {
   const { stopLoader } = useApp();
   const [bookings, setBookings] = useState<BookingRecord[] | null>(null);
+  const [error, setError] = useState<string>('');
+  const [retryToken, setRetryToken] = useState(0);
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [typeFilter, setTypeFilter] = useState<'all' | 'rental' | 'purchase'>(
     'all'
   );
 
   useEffect(() => {
-    fetch('/api/bookings')
-      .then((r) => r.json())
+    const controller = new AbortController();
+
+    fetch('/api/bookings', { signal: controller.signal })
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) {
+          throw new Error(data.detail || 'Could not load bookings.');
+        }
+        return data;
+      })
       .then((data) => {
         setBookings(data.results || []);
+        setError('');
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setBookings([]);
+        setError(
+          err instanceof Error ? err.message : 'Could not load bookings.'
+        );
       })
       .finally(() => {
-        stopLoader();
+        if (!controller.signal.aborted) {
+          stopLoader();
+        }
       });
-  }, [stopLoader]);
+
+    return () => controller.abort();
+  }, [retryToken, stopLoader]);
 
   const filtered = (bookings || []).filter((b) => {
     const orderType =
@@ -144,6 +157,22 @@ export default function BookingsPage() {
 
       {bookings === null ? (
         <BookingListSkeleton rows={3} />
+      ) : error ? (
+        <Card className="p-10 text-center space-y-4">
+          <p className="text-sm text-rose-300">{error}</p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setBookings(null);
+              setError('');
+              setRetryToken((t) => t + 1);
+            }}
+          >
+            Retry
+          </Button>
+        </Card>
       ) : filtered.length === 0 ? (
         <Card className="p-10 text-center space-y-4">
           <CalendarCheck2 className="mx-auto h-10 w-10 text-slate-500" />
@@ -214,9 +243,9 @@ export default function BookingsPage() {
                         </span>
                       ) : (
                         <span className="font-mono text-slate-300 tabular-nums">
-                          {formatDateShort(b.start_date)}
+                          {formatDateReadable(b.start_date)}
                           {b.end_date !== b.start_date
-                            ? ` – ${formatDateShort(b.end_date)}`
+                            ? ` – ${formatDateReadable(b.end_date)}`
                             : ''}{' '}
                           ({b.days_count}{' '}
                           {b.days_count === 1 ? 'day' : 'days'})

@@ -1,5 +1,6 @@
 import { getMongoDb } from './mongodb';
 import { CURRENT_USER } from './current-user';
+import { deleteCloudinaryImages, getPublicCloudName } from './cloudinary';
 import type { Db } from 'mongodb';
 import {
   ListingRecord,
@@ -20,6 +21,7 @@ import {
   isDateAvailableForListing,
   reconcileBookingLifecycleByDate,
   normalizeListingMedia,
+  collectListingCloudinaryPublicIds,
 } from './rules';
 import { getCategoryLabel, getKindLabel } from './taxonomy';
 
@@ -159,7 +161,10 @@ export async function listListings(
   return filterAndSortListings(all, filters);
 }
 
-export async function getListingById(id: string): Promise<{
+export async function getListingById(
+  id: string,
+  userId: string = CURRENT_USER.id
+): Promise<{
   listing: ListingRecord;
   shortlisted: boolean;
   bookings: BookingRecord[];
@@ -176,7 +181,7 @@ export async function getListingById(id: string): Promise<{
     .toArray();
   const shortlist = await db
     .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
-    .findOne({ user_id: CURRENT_USER.id });
+    .findOne({ user_id: userId });
   const shortlisted = shortlist?.listing_ids.includes(safeId) ?? false;
 
   const reconciled = await reconcileBookingsInStore(rawBookings, db);
@@ -286,22 +291,120 @@ export async function updateListing(
     .updateOne({ id: safeId }, { $set: updated });
   if (!result.matchedCount) return null;
 
+  const cloudName = getPublicCloudName();
+  const oldIds = collectListingCloudinaryPublicIds(
+    current.media,
+    current.cover_url,
+    cloudName
+  );
+  const nextIds = new Set(
+    collectListingCloudinaryPublicIds(updated.media, updated.cover_url, cloudName)
+  );
+  const removedIds = oldIds.filter((pid) => !nextIds.has(pid));
+  if (removedIds.length > 0) {
+    const safeToDestroy = await filterUnreferencedCloudinaryIds(
+      db,
+      removedIds,
+      safeId
+    );
+    if (safeToDestroy.length > 0) {
+      await deleteCloudinaryImages(safeToDestroy);
+    }
+  }
+
   return updated;
 }
 
-export async function deleteListing(id: string): Promise<boolean> {
+async function filterUnreferencedCloudinaryIds(
+  db: Db,
+  candidateIds: string[],
+  excludeListingId: string
+): Promise<string[]> {
+  if (candidateIds.length === 0) return [];
+
+  const cloudName = getPublicCloudName();
+  const otherListings = await db
+    .collection<ListingRecord>('listings')
+    .find(
+      { id: { $ne: excludeListingId } },
+      { projection: { media: 1, cover_url: 1, _id: 0 } }
+    )
+    .toArray();
+
+  const referencedElsewhere = new Set<string>();
+  for (const other of otherListings) {
+    for (const pid of collectListingCloudinaryPublicIds(
+      other.media,
+      other.cover_url,
+      cloudName
+    )) {
+      referencedElsewhere.add(pid);
+    }
+  }
+
+  return candidateIds.filter((pid) => !referencedElsewhere.has(pid));
+}
+
+export async function deleteListing(
+  id: string,
+  options?: { preserveBookings?: boolean }
+): Promise<{
+  deleted: boolean;
+  deletedBookingsCount: number;
+  cloudinaryDeleted: string[];
+  cloudinaryFailed: string[];
+}> {
   const safeId = String(id);
   const db = await ensureMongoReady();
-  const res = await db
-    .collection<ListingRecord>('listings')
-    .deleteOne({ id: safeId });
+  const listingsCol = db.collection<ListingRecord>('listings');
+  const existing = await listingsCol.findOne(
+    { id: safeId },
+    { projection: { _id: 0 } }
+  );
+
+  let cloudinaryDeleted: string[] = [];
+  let cloudinaryFailed: string[] = [];
+
+  if (existing) {
+    const candidateIds = collectListingCloudinaryPublicIds(
+      existing.media,
+      existing.cover_url,
+      getPublicCloudName()
+    );
+    const idsToDestroy = await filterUnreferencedCloudinaryIds(
+      db,
+      candidateIds,
+      safeId
+    );
+    if (idsToDestroy.length > 0) {
+      const cloudRes = await deleteCloudinaryImages(idsToDestroy);
+      cloudinaryDeleted = cloudRes.deleted;
+      cloudinaryFailed = cloudRes.failed;
+    }
+  }
+
+  const res = await listingsCol.deleteOne({ id: safeId });
   await db
     .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
     .updateMany(
       { listing_ids: safeId },
       { $pull: { listing_ids: safeId } }
     );
-  return res.deletedCount > 0;
+
+  let deletedBookingsCount = 0;
+  if (!options?.preserveBookings) {
+    const bookingsRes = await db
+      .collection<BookingRecord>('bookings')
+      .deleteMany({ listing_id: safeId });
+    deletedBookingsCount = bookingsRes.deletedCount;
+  }
+
+  return {
+    deleted: res.deletedCount > 0,
+    deletedBookingsCount,
+    cloudinaryDeleted,
+    cloudinaryFailed,
+  };
 }
 
 export async function toggleBlockedDate(
@@ -578,7 +681,10 @@ export async function performBookingAction(
     updated.order_type === 'purchase' &&
     updated.status === 'delivered'
   ) {
-    listingAutoRemoved = await deleteListing(updated.listing_id);
+    const deleteRes = await deleteListing(updated.listing_id, {
+      preserveBookings: true,
+    });
+    listingAutoRemoved = deleteRes.deleted;
 
     // Gracefully cancel any other competing pending purchase requests on the sold item
     const competing = (await listBookings(updated.listing_id)).filter(
@@ -681,37 +787,38 @@ export async function addBookingReview(
   return updated;
 }
 
-export async function getShortlistedListings(): Promise<ListingRecord[]> {
+export async function getShortlistedListings(
+  userId: string = CURRENT_USER.id
+): Promise<ListingRecord[]> {
   const db = await ensureMongoReady();
   const slDoc = await db
     .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
-    .findOne({ user_id: CURRENT_USER.id });
+    .findOne({ user_id: userId });
   const ids = slDoc?.listing_ids || [];
   if (ids.length === 0) return [];
   return db
     .collection<ListingRecord>('listings')
-    .find({ id: { $in: ids } }, { projection: { _id: 0 } })
+    .find({ id: { $in: ids }, active: true }, { projection: { _id: 0 } })
     .toArray();
 }
 
-export async function toggleShortlistItem(listingId: string): Promise<boolean> {
+export async function toggleShortlistItem(
+  listingId: string,
+  userId: string = CURRENT_USER.id
+): Promise<boolean> {
   const safeId = String(listingId);
   const db = await ensureMongoReady();
   const shortlists = db.collection<{
     user_id: string;
     listing_ids: string[];
   }>('shortlists');
-  const current = await shortlists.findOne({ user_id: CURRENT_USER.id });
+  const current = await shortlists.findOne({ user_id: userId });
   const wasShortlisted = current?.listing_ids.includes(safeId) ?? false;
   const update = wasShortlisted
     ? { $pull: { listing_ids: safeId } }
     : { $addToSet: { listing_ids: safeId } };
 
-  await shortlists.updateOne(
-    { user_id: CURRENT_USER.id },
-    update,
-    { upsert: true }
-  );
+  await shortlists.updateOne({ user_id: userId }, update, { upsert: true });
 
   return !wasShortlisted;
 }

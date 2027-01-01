@@ -15,7 +15,6 @@ import {
   KINDS,
   ListingKind,
   PriceUnit,
-  INDIAN_CITIES,
   getCategoriesForKind,
   getCategoryLabel,
   getKindLabel,
@@ -31,6 +30,16 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
 import { Card } from '@/components/ui/card';
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectLabel,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { CityCombobox } from '@/components/city-combobox';
 import { ListingCard } from '@/components/listing-card';
 import { CloudinaryPhoto } from '@/components/cloudinary-photo';
 import { AvailabilityCalendar } from '@/components/availability-calendar';
@@ -83,12 +92,14 @@ export function ListingForm({ listingId }: { listingId?: string }) {
   const categoryGroups = useMemo(() => getCategoriesForKind(kind), [kind]);
 
   useEffect(() => {
-    fetch('/api/cloudinary/upload')
+    const controller = new AbortController();
+    fetch('/api/cloudinary/upload', { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
         if (data?.cloudName) setCloudinaryCloudName(data.cloudName);
       })
       .catch(() => {});
+    return () => controller.abort();
   }, []);
 
   useEffect(
@@ -101,7 +112,8 @@ export function ListingForm({ listingId }: { listingId?: string }) {
 
   useEffect(() => {
     if (!listingId) return;
-    fetch(`/api/listings/${listingId}`)
+    const controller = new AbortController();
+    fetch(`/api/listings/${listingId}`, { signal: controller.signal })
       .then((r) => (r.ok ? r.json() : Promise.reject(new Error('Not found'))))
       .then((data) => {
         const l: ListingRecord = data.listing;
@@ -137,13 +149,18 @@ export function ListingForm({ listingId }: { listingId?: string }) {
         setBookedDates(l.booked_dates || []);
         if (l.specs?.length) setSpecs(l.specs);
       })
-      .catch(() => {
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
         setError('Could not load listing details.');
       })
       .finally(() => {
-        setLoadingExisting(false);
-        stopLoader();
+        if (!controller.signal.aborted) {
+          setLoadingExisting(false);
+          stopLoader();
+        }
       });
+
+    return () => controller.abort();
   }, [listingId, stopLoader]);
 
   function handleKindChange(nextKind: ListingKind) {
@@ -275,7 +292,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
       return;
     }
     if (!city.trim()) {
-      setError('Please enter a city.');
+      setError('Please choose or enter a city.');
       return;
     }
     if (
@@ -325,7 +342,9 @@ export function ListingForm({ listingId }: { listingId?: string }) {
 
         const uploadedItems: ListingMediaItem[] = uploadData.uploaded || [];
         if (uploadedItems.length !== localPhotos.length) {
-          throw new Error('Some photos could not be uploaded. Please try again.');
+          throw new Error(
+            'Some photos could not be uploaded. Please try again.'
+          );
         }
 
         let uploadedIndex = 0;
@@ -340,7 +359,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
       }
 
       const mediaPhotos: ListingMediaItem[] = savedPhotos.map(
-        ({ file, ...photo }) => photo
+        ({ file: _file, ...photo }) => photo
       );
       const payload = {
         kind,
@@ -485,7 +504,6 @@ export function ListingForm({ listingId }: { listingId?: string }) {
               </span>
             </div>
 
-            {/* File Upload Trigger */}
             <div className="flex flex-wrap items-center gap-3">
               <input
                 ref={fileInputRef}
@@ -519,7 +537,6 @@ export function ListingForm({ listingId }: { listingId?: string }) {
               </p>
             )}
 
-            {/* Up to 4 Photo Tiles Grid */}
             {photos.length > 0 && (
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 pt-1">
                 {photos.map((photo, idx) => (
@@ -578,20 +595,21 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                 >
                   Listing Type
                 </label>
-                <select
-                  id="kind"
+                <Select
                   value={kind}
-                  onChange={(e) =>
-                    handleKindChange(e.target.value as ListingKind)
-                  }
-                  className="flex h-10 w-full rounded-lg border border-[#242E3D] bg-[#0D1118] px-3 py-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:border-amber-500"
+                  onValueChange={(val) => handleKindChange(val as ListingKind)}
                 >
-                  {Object.entries(KINDS).map(([k, label]) => (
-                    <option key={k} value={k}>
-                      {label}
-                    </option>
-                  ))}
-                </select>
+                  <SelectTrigger id="kind" aria-label="Listing Type">
+                    <SelectValue placeholder="Select listing type" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(KINDS).map(([k, label]) => (
+                      <SelectItem key={k} value={k}>
+                        {label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
               <div>
@@ -601,24 +619,23 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                 >
                   Category
                 </label>
-                <select
-                  id="cat"
-                  required
-                  value={category}
-                  onChange={(e) => setCategory(e.target.value)}
-                  className="flex h-10 w-full rounded-lg border border-[#242E3D] bg-[#0D1118] px-3 py-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:border-amber-500"
-                >
-                  <option value="">Choose category…</option>
-                  {Object.entries(categoryGroups).map(([groupName, items]) => (
-                    <optgroup key={groupName} label={groupName}>
-                      {items.map((item) => (
-                        <option key={item.key} value={item.key}>
-                          {item.label}
-                        </option>
-                      ))}
-                    </optgroup>
-                  ))}
-                </select>
+                <Select value={category} onValueChange={setCategory}>
+                  <SelectTrigger id="cat" aria-label="Category">
+                    <SelectValue placeholder="Choose category…" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {Object.entries(categoryGroups).map(([groupName, items]) => (
+                      <SelectGroup key={groupName}>
+                        <SelectLabel>{groupName}</SelectLabel>
+                        {items.map((item) => (
+                          <SelectItem key={item.key} value={item.key}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectGroup>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
 
               <div className="sm:col-span-2">
@@ -668,19 +685,14 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                 >
                   City / Production Hub
                 </label>
-                <Input
+                <CityCombobox
                   id="city"
-                  list="indian-cities-list"
-                  required
-                  placeholder="e.g. Mumbai"
+                  variant="field"
+                  allowClear={false}
                   value={city}
-                  onChange={(e) => setCity(e.target.value)}
+                  placeholder="Select city"
+                  onChange={setCity}
                 />
-                <datalist id="indian-cities-list">
-                  {INDIAN_CITIES.map((c) => (
-                    <option key={c} value={c} />
-                  ))}
-                </datalist>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
@@ -709,17 +721,20 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                     >
                       Condition
                     </label>
-                    <select
-                      id="cond"
+                    <Select
                       value={condition}
-                      onChange={(e) =>
-                        setCondition(e.target.value as 'new' | 'used')
+                      onValueChange={(val) =>
+                        setCondition(val as 'new' | 'used')
                       }
-                      className="flex h-10 w-full rounded-lg border border-[#242E3D] bg-[#0D1118] px-3 py-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:border-amber-500"
                     >
-                      <option value="new">New / Sealed</option>
-                      <option value="used">Used / Inspected</option>
-                    </select>
+                      <SelectTrigger id="cond" aria-label="Condition">
+                        <SelectValue placeholder="Condition" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="new">New / Sealed</SelectItem>
+                        <SelectItem value="used">Used / Inspected</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                 ) : (
                   <div>
@@ -729,19 +744,20 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                     >
                       Billing Unit
                     </label>
-                    <select
-                      id="unit"
+                    <Select
                       value={priceUnit}
-                      onChange={(e) =>
-                        setPriceUnit(e.target.value as PriceUnit)
-                      }
-                      className="flex h-10 w-full rounded-lg border border-[#242E3D] bg-[#0D1118] px-3 py-2 text-sm text-slate-100 focus-visible:outline-none focus-visible:border-amber-500"
+                      onValueChange={(val) => setPriceUnit(val as PriceUnit)}
                     >
-                      <option value="day">Per Day</option>
-                      <option value="shift">Per Shift (12 hr)</option>
-                      <option value="hour">Per Hour</option>
-                      <option value="project">Per Project</option>
-                    </select>
+                      <SelectTrigger id="unit" aria-label="Billing Unit">
+                        <SelectValue placeholder="Billing unit" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="day">Per Day</SelectItem>
+                        <SelectItem value="shift">Per Shift (12 hr)</SelectItem>
+                        <SelectItem value="hour">Per Hour</SelectItem>
+                        <SelectItem value="project">Per Project</SelectItem>
+                      </SelectContent>
+                    </Select>
                   </div>
                 )}
               </div>
@@ -893,7 +909,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
               )}
             </div>
 
-            {/* Visibility & Verification toggles */}
+            {/* Visibility toggle */}
             <div className="flex flex-wrap items-center gap-6 border-t border-[#1E2633] pt-5">
               <label className="flex items-center gap-2.5 text-sm text-slate-200 cursor-pointer">
                 <input
@@ -904,7 +920,6 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                 />
                 <span>Visible in public search</span>
               </label>
-
             </div>
           </Card>
 

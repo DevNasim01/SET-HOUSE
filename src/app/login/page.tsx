@@ -1,60 +1,61 @@
 'use client';
 
-import React, { useEffect } from 'react';
-import { useRouter } from 'next/navigation';
-import { UserCheck, ArrowRight } from 'lucide-react';
-import { Button } from '@/components/ui/button';
-import { Card } from '@/components/ui/card';
+import React, { Suspense, useEffect } from 'react';
+import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
+import { ArrowLeft } from 'lucide-react';
 import { useApp } from '@/components/app-provider';
+import {
+  AuthTab,
+  ClerkConnectedAuth,
+  PrototypeAuthView,
+} from '@/components/custom-auth-form';
+import { Card } from '@/components/ui/card';
 
-export default function LoginPage() {
-  const router = useRouter();
-  const { stopLoader } = useApp();
+function LoginPageContent() {
+  const searchParams = useSearchParams();
+  const { stopLoader, clerkEnabled } = useApp();
+
+  const initialTab: AuthTab =
+    searchParams.get('mode') === 'signup' ? 'signup' : 'signin';
 
   useEffect(() => {
     stopLoader();
   }, [stopLoader]);
 
   return (
-    <div className="mx-auto max-w-md py-8">
-      <Card className="p-8 space-y-6 text-center">
-        <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl border border-amber-500/30 bg-amber-500/10">
-          <UserCheck className="h-6 w-6 text-amber-400" />
-        </div>
+    <div className="mx-auto max-w-md py-6 space-y-4">
+      <div>
+        <Link
+          href="/"
+          className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-white transition-colors"
+        >
+          <ArrowLeft className="h-3.5 w-3.5" />
+          Back to Explore
+        </Link>
+      </div>
 
-        <div className="space-y-2">
-          <h1 className="text-2xl font-extrabold text-white">
-            Continue to SetHouse
-          </h1>
-          <p className="text-sm text-slate-400 leading-relaxed">
-            Explore listings and bookings or manage your profile, listings, and
-            requests under your current account.
-          </p>
-        </div>
-
-        <div className="space-y-3">
-          <Button
-            type="button"
-            size="lg"
-            className="w-full justify-between"
-            onClick={() => router.push('/')}
-          >
-            <span>Explore & Book Listings</span>
-            <ArrowRight className="h-4 w-4" />
-          </Button>
-
-          <Button
-            type="button"
-            variant="teal"
-            size="lg"
-            className="w-full justify-between"
-            onClick={() => router.push('/account')}
-          >
-            <span>My Account & My Listings</span>
-            <ArrowRight className="h-4 w-4" />
-          </Button>
-        </div>
-      </Card>
+      {clerkEnabled ? (
+        <ClerkConnectedAuth key={initialTab} initialTab={initialTab} />
+      ) : (
+        <PrototypeAuthView key={initialTab} initialTab={initialTab} />
+      )}
     </div>
+  );
+}
+
+export default function LoginPage() {
+  return (
+    <Suspense
+      fallback={
+        <div className="mx-auto max-w-md py-10">
+          <Card className="p-8 text-center text-sm text-slate-400">
+            Loading account access…
+          </Card>
+        </div>
+      }
+    >
+      <LoginPageContent />
+    </Suspense>
   );
 }

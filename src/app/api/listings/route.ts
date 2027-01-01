@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { listListings, createListing } from '@/lib/store';
-import { CURRENT_USER } from '@/lib/current-user';
+import { getResolvedServerActor } from '@/lib/server-auth';
 import {
   validateListingInput,
   ListingFilterParams,
@@ -10,11 +10,17 @@ import { MongoUnavailableError } from '@/lib/mongodb';
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
-  const includeInactive = sp.get('all') === 'true' || sp.get('mine') === 'true';
-  const ownerId =
-    sp.get('mine') === 'true'
-      ? CURRENT_USER.id
-      : sp.get('owner_id') || undefined;
+  const mineOnly = sp.get('mine') === 'true';
+  const includeInactive = sp.get('all') === 'true' || mineOnly;
+
+  let ownerId = sp.get('owner_id') || undefined;
+  if (mineOnly) {
+    const actor = await getResolvedServerActor();
+    if (actor.clerkEnabled && !actor.authenticated) {
+      return NextResponse.json({ total: 0, city: null, results: [] });
+    }
+    ownerId = actor.user?.id;
+  }
 
   const filters: ListingFilterParams = {
     q: sp.get('q') || undefined,
@@ -49,6 +55,14 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const actor = await getResolvedServerActor();
+  if (actor.clerkEnabled && (!actor.authenticated || !actor.user)) {
+    return NextResponse.json(
+      { detail: 'Please sign in to publish a listing.' },
+      { status: 401 }
+    );
+  }
+
   let body: NewListingInput;
   try {
     body = await req.json();
@@ -72,7 +86,12 @@ export async function POST(req: NextRequest) {
   }
 
   try {
-    const created = await createListing(body);
+    const created = await createListing({
+      ...body,
+      owner_id: actor.user?.id || body.owner_id,
+      owner_slug: actor.user?.slug || body.owner_slug,
+      owner_name: actor.user?.studioName || body.owner_name,
+    });
     return NextResponse.json(created, { status: 201 });
   } catch (err) {
     const message =

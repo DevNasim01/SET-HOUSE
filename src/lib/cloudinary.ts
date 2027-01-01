@@ -146,3 +146,60 @@ export async function uploadImageBufferToCloudinary(
     stream.end(buffer);
   });
 }
+
+export async function deleteCloudinaryImages(
+  publicIds: string[]
+): Promise<{ deleted: string[]; failed: string[]; skipped: boolean }> {
+  const uniqueIds = Array.from(
+    new Set(
+      publicIds
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
+        .filter((id) => Boolean(id) && !id.includes('..'))
+    )
+  );
+
+  if (uniqueIds.length === 0) {
+    return { deleted: [], failed: [], skipped: false };
+  }
+
+  const cfg = getServerCloudinaryConfig();
+  if (!cfg) {
+    return { deleted: [], failed: uniqueIds, skipped: true };
+  }
+
+  cloudinary.config({
+    cloud_name: cfg.cloudName,
+    api_key: cfg.apiKey,
+    api_secret: cfg.apiSecret,
+    secure: true,
+  });
+
+  const results = await Promise.allSettled(
+    uniqueIds.map(async (publicId) => {
+      const res = await cloudinary.uploader.destroy(publicId, {
+        resource_type: 'image',
+        invalidate: true,
+      });
+      const status = res?.result;
+      if (status === 'ok' || status === 'not found') {
+        return { publicId, ok: true };
+      }
+      return { publicId, ok: false };
+    })
+  );
+
+  const deleted: string[] = [];
+  const failed: string[] = [];
+
+  for (let i = 0; i < results.length; i++) {
+    const r = results[i];
+    const id = uniqueIds[i];
+    if (r.status === 'fulfilled' && r.value.ok) {
+      deleted.push(id);
+    } else {
+      failed.push(id);
+    }
+  }
+
+  return { deleted, failed, skipped: false };
+}

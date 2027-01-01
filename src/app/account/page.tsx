@@ -9,6 +9,7 @@ import {
   ArrowRight,
   MapPin,
   Clock,
+  LogIn,
 } from 'lucide-react';
 import { ListingRecord, BookingRecord, formatINR } from '@/lib/rules';
 import { PRICE_UNIT_LABELS } from '@/lib/taxonomy';
@@ -19,49 +20,109 @@ import { BookingListSkeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/components/app-provider';
 
 export default function AccountPage() {
-  const { currentUser, stopLoader } = useApp();
+  const { currentUser, isAuthenticated, clerkEnabled, stopLoader } = useApp();
   const [listings, setListings] = useState<ListingRecord[] | null>(null);
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
+  const [error, setError] = useState<string>('');
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
+    const controller = new AbortController();
+
     Promise.all([
-      fetch('/api/listings?mine=true').then((r) => r.json()),
-      fetch('/api/bookings').then((r) => r.json()),
+      fetch('/api/listings?mine=true', { signal: controller.signal }).then(
+        async (r) => {
+          const data = await r.json();
+          if (!r.ok) {
+            throw new Error(data.detail || 'Could not load your listings.');
+          }
+          return data;
+        }
+      ),
+      fetch('/api/bookings', { signal: controller.signal }).then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) {
+          throw new Error(data.detail || 'Could not load bookings.');
+        }
+        return data;
+      }),
     ])
       .then(([listingsData, bookingsData]) => {
         setListings(listingsData.results || []);
         setBookings(bookingsData.results || []);
+        setError('');
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setListings([]);
+        setError(
+          err instanceof Error
+            ? err.message
+            : 'Could not load your account workspace.'
+        );
       })
       .finally(() => {
-        stopLoader();
+        if (!controller.signal.aborted) {
+          stopLoader();
+        }
       });
-  }, [stopLoader]);
+
+    return () => controller.abort();
+  }, [currentUser.id, retryToken, stopLoader]);
 
   return (
     <div className="space-y-8">
       {/* User Profile Card */}
       <Card className="p-6 flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-            <span className="font-semibold text-amber-400">My Profile</span>
-            <span aria-hidden="true">·</span>
-            <span>{currentUser.studioName}</span>
-            <span aria-hidden="true">·</span>
-            <span className="text-emerald-400 font-medium">
-              ✓ SetHouse Verified Partner
-            </span>
-          </div>
+          {clerkEnabled && !isAuthenticated ? (
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                <span className="font-semibold text-amber-400">My Account</span>
+                <span aria-hidden="true">·</span>
+                <span>Not signed in</span>
+              </div>
 
-          <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
-            {currentUser.name}
-          </h1>
+              <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                Sign in to your SetHouse account
+              </h1>
 
-          <p className="text-sm text-slate-400">
-            {currentUser.email} · {currentUser.city} · {currentUser.bio}
-          </p>
+              <p className="text-sm text-slate-400">
+                Sign in with Google or email to publish equipment, crew, or
+                studio listings and manage incoming booking requests.
+              </p>
+            </>
+          ) : (
+            <>
+              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
+                <span className="font-semibold text-amber-400">My Profile</span>
+                <span aria-hidden="true">·</span>
+                <span>{currentUser.studioName}</span>
+                <span aria-hidden="true">·</span>
+                <span className="text-emerald-400 font-medium">
+                  ✓ SetHouse Verified Partner
+                </span>
+              </div>
+
+              <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
+                {currentUser.name}
+              </h1>
+
+              <p className="text-sm text-slate-400">
+                {currentUser.email ? `${currentUser.email} · ` : ''}
+                {currentUser.city} · {currentUser.bio}
+              </p>
+            </>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <Link href="/login">
+            <Button variant="outline">
+              <LogIn className="h-4 w-4" />
+              {isAuthenticated ? 'Account & Sign out' : 'Sign in'}
+            </Button>
+          </Link>
           <Link href="/listings/new">
             <Button>
               <PlusCircle className="h-4 w-4" />+ New Listing
@@ -90,17 +151,44 @@ export default function AccountPage() {
 
         {listings === null ? (
           <BookingListSkeleton rows={4} />
+        ) : error ? (
+          <Card className="p-10 text-center space-y-4">
+            <p className="text-sm text-rose-300">{error}</p>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setListings(null);
+                setError('');
+                setRetryToken((t) => t + 1);
+              }}
+            >
+              Retry
+            </Button>
+          </Card>
         ) : listings.length === 0 ? (
           <Card className="p-10 text-center space-y-4">
             <p className="text-sm text-slate-400">
-              You haven&apos;t published any listings yet.
+              {clerkEnabled && !isAuthenticated
+                ? 'Sign in to view and manage your published listings.'
+                : "You haven't published any listings yet."}
             </p>
-            <Link href="/listings/new">
-              <Button>
-                <PlusCircle className="h-4 w-4" />
-                Publish Your First Listing
-              </Button>
-            </Link>
+            {clerkEnabled && !isAuthenticated ? (
+              <Link href="/login">
+                <Button>
+                  <LogIn className="h-4 w-4" />
+                  Sign in to Continue
+                </Button>
+              </Link>
+            ) : (
+              <Link href="/listings/new">
+                <Button>
+                  <PlusCircle className="h-4 w-4" />
+                  Publish Your First Listing
+                </Button>
+              </Link>
+            )}
           </Card>
         ) : (
           <div className="grid gap-4">

@@ -11,19 +11,41 @@ import { ListingGridSkeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/components/app-provider';
 
 export default function ShortlistPage() {
-  const { stopLoader } = useApp();
+  const { stopLoader, currentUser } = useApp();
   const [items, setItems] = useState<ListingRecord[] | null>(null);
+  const [error, setError] = useState<string>('');
+  const [retryToken, setRetryToken] = useState(0);
 
   useEffect(() => {
-    fetch('/api/shortlist')
-      .then((r) => r.json())
+    const controller = new AbortController();
+
+    fetch('/api/shortlist', { signal: controller.signal })
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) {
+          throw new Error(data.detail || 'Could not load shortlist.');
+        }
+        return data;
+      })
       .then((data) => {
         setItems(data.results || []);
+        setError('');
+      })
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setItems([]);
+        setError(
+          err instanceof Error ? err.message : 'Could not load shortlist.'
+        );
       })
       .finally(() => {
-        stopLoader();
+        if (!controller.signal.aborted) {
+          stopLoader();
+        }
       });
-  }, [stopLoader]);
+
+    return () => controller.abort();
+  }, [currentUser.id, retryToken, stopLoader]);
 
   return (
     <div className="space-y-6">
@@ -38,6 +60,22 @@ export default function ShortlistPage() {
 
       {items === null ? (
         <ListingGridSkeleton count={3} />
+      ) : error ? (
+        <Card className="p-10 text-center space-y-4">
+          <p className="text-sm text-rose-300">{error}</p>
+          <Button
+            type="button"
+            variant="secondary"
+            size="sm"
+            onClick={() => {
+              setItems(null);
+              setError('');
+              setRetryToken((t) => t + 1);
+            }}
+          >
+            Retry
+          </Button>
+        </Card>
       ) : items.length === 0 ? (
         <Card className="p-12 text-center space-y-4">
           <Heart className="mx-auto h-10 w-10 text-slate-500" />

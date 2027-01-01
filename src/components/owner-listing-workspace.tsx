@@ -20,6 +20,8 @@ import {
   PackageCheck,
   Pencil,
   X,
+  Info,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   ListingRecord,
@@ -29,6 +31,7 @@ import {
   getStagesForOrderType,
   getStatusLabel,
   formatINR,
+  formatDateReadable,
   toLocalISODate,
 } from '@/lib/rules';
 import { PRICE_UNIT_LABELS } from '@/lib/taxonomy';
@@ -37,18 +40,23 @@ import { AvailabilityCalendar } from '@/components/availability-calendar';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
+import { Badge } from '@/components/ui/badge';
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from '@/components/ui/dialog';
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/components/app-provider';
-
-function formatDateReadable(dateStr: string): string {
-  const d = new Date(dateStr + 'T00:00:00Z');
-  if (isNaN(d.getTime())) return dateStr;
-  return d.toLocaleDateString('en-IN', {
-    day: 'numeric',
-    month: 'short',
-    year: 'numeric',
-  });
-}
 
 export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
   const router = useRouter();
@@ -70,12 +78,14 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
   } | null>(null);
 
   const [savingWindow, setSavingWindow] = useState<boolean>(false);
-  const [confirmDelete, setConfirmDelete] = useState<boolean>(false);
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState<boolean>(false);
   const [deleting, setDeleting] = useState<boolean>(false);
 
   useEffect(() => {
     if (!listingId) return;
-    fetch(`/api/listings/${listingId}`)
+    const controller = new AbortController();
+
+    fetch(`/api/listings/${listingId}`, { signal: controller.signal })
       .then((r) => {
         if (!r.ok) throw new Error('Listing not found');
         return r.json();
@@ -84,28 +94,38 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
         setListing(data.listing);
         setBookings(data.bookings || []);
       })
-      .catch((err) => {
-        setError(err.message || 'Could not load listing');
+      .catch((err: unknown) => {
+        if (err instanceof DOMException && err.name === 'AbortError') return;
+        setError(
+          err instanceof Error ? err.message : 'Could not load listing'
+        );
       })
       .finally(() => {
-        setLoading(false);
-        stopLoader();
+        if (!controller.signal.aborted) {
+          setLoading(false);
+          stopLoader();
+        }
       });
+
+    return () => controller.abort();
   }, [listingId, stopLoader]);
 
   async function handleToggleBlockDate(dateStr: string, blocked: boolean) {
     if (!listing) return;
-    const res = await fetch(`/api/listings/${listing.id}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        type: 'toggle_availability',
-        date: dateStr,
-        blocked,
-      }),
-    });
-    if (res.ok) {
+    try {
+      const res = await fetch(`/api/listings/${listing.id}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          type: 'toggle_availability',
+          date: dateStr,
+          blocked,
+        }),
+      });
       const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Could not update calendar date.');
+      }
       setListing({
         ...listing,
         blocked_dates: data.blocked_dates,
@@ -116,6 +136,11 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
           ? `Marked ${dateStr} as unavailable`
           : `Marked ${dateStr} as available again`,
         'info'
+      );
+    } catch (err) {
+      toast(
+        err instanceof Error ? err.message : 'Calendar update failed',
+        'error'
       );
     }
   }
@@ -145,16 +170,22 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
           available_until: nextMode === 'until_date' ? fallbackUntil : null,
         }),
       });
-      if (res.ok) {
-        const data = await res.json();
-        setListing(data.listing);
-        toast(
-          nextMode === 'always'
-            ? 'Listing set to Available All the Time'
-            : `Listing available till ${data.listing.available_until}`,
-          'info'
-        );
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || 'Could not update schedule.');
       }
+      setListing(data.listing);
+      toast(
+        nextMode === 'always'
+          ? 'Listing set to Available All the Time'
+          : `Listing available till ${data.listing.available_until}`,
+        'info'
+      );
+    } catch (err) {
+      toast(
+        err instanceof Error ? err.message : 'Could not update schedule.',
+        'error'
+      );
     } finally {
       setSavingWindow(false);
     }
@@ -242,10 +273,12 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
       const res = await fetch(`/api/listings/${listing.id}`, {
         method: 'DELETE',
       });
+      const data = await res.json().catch(() => ({}));
       if (!res.ok) {
-        throw new Error('Could not remove listing');
+        throw new Error(data.detail || 'Could not remove listing');
       }
-      toast('Listing removed from your account.');
+      setDeleteDialogOpen(false);
+      toast('Listing and associated photos removed.');
       router.push('/account');
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Delete failed';
@@ -346,41 +379,49 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
             </Button>
           </Link>
 
-          {!confirmDelete ? (
-            <Button
-              type="button"
-              variant="destructive"
-              size="sm"
-              onClick={() => setConfirmDelete(true)}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              Remove My Listing
-            </Button>
-          ) : (
-            <div className="inline-flex items-center gap-1.5 rounded-lg border border-rose-500/40 bg-rose-500/10 px-2.5 py-1">
-              <span className="text-xs font-medium text-rose-200">
-                Remove permanently?
-              </span>
-              <Button
-                type="button"
-                variant="destructive"
-                size="sm"
-                loading={deleting}
-                loadingText="Removing…"
-                onClick={handleRemoveListing}
-              >
-                Confirm Remove
+          {/* shadcn Dialog for Destructive Remove Listing */}
+          <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
+            <DialogTrigger asChild>
+              <Button type="button" variant="destructive" size="sm">
+                <Trash2 className="h-3.5 w-3.5" />
+                Remove My Listing
               </Button>
-              <Button
-                type="button"
-                variant="ghost"
-                size="sm"
-                onClick={() => setConfirmDelete(false)}
-              >
-                Cancel
-              </Button>
-            </div>
-          )}
+            </DialogTrigger>
+            <DialogContent>
+              <DialogHeader>
+                <div className="flex items-center gap-2.5 text-rose-400">
+                  <AlertTriangle className="h-5 w-5 shrink-0" />
+                  <DialogTitle>Remove Listing Permanently?</DialogTitle>
+                </div>
+                <DialogDescription className="pt-1">
+                  This permanently deletes{' '}
+                  <strong className="text-slate-200">{listing.title}</strong>,
+                  its uploaded Cloudinary photos, and any associated pending
+                  requests. This action cannot be undone.
+                </DialogDescription>
+              </DialogHeader>
+              <DialogFooter className="pt-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={deleting}
+                  onClick={() => setDeleteDialogOpen(false)}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="destructive"
+                  loading={deleting}
+                  loadingText="Removing…"
+                  onClick={handleRemoveListing}
+                >
+                  <Trash2 className="h-4 w-4" />
+                  Confirm Remove
+                </Button>
+              </DialogFooter>
+            </DialogContent>
+          </Dialog>
         </div>
       </div>
 
@@ -393,9 +434,9 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
 
           <div className="min-w-0 flex-1 space-y-2">
             <div className="flex flex-wrap items-center gap-2 text-xs text-slate-400">
-              <span className="rounded-md bg-amber-500/15 px-2 py-0.5 font-semibold text-amber-400">
+              <Badge variant="default">
                 Owner Workspace · /{listing.owner_slug}/listing
-              </span>
+              </Badge>
               <span aria-hidden="true">·</span>
               <span className="font-medium text-slate-200">
                 {listing.category_label}
@@ -454,9 +495,9 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                   ? 'Equipment Purchase Requests (COD)'
                   : 'Booking Requests for This Listing'}
                 {pendingRequestsCount > 0 && (
-                  <span className="rounded-md bg-amber-500 px-2 py-0.5 text-xs font-extrabold text-[#0A0D12]">
+                  <Badge variant="default">
                     {pendingRequestsCount} Pending
-                  </span>
+                  </Badge>
                 )}
               </h2>
               <p className="text-xs text-slate-400">
@@ -579,7 +620,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                       </div>
                     )}
 
-                    {/* Stage Progress Bar (2 stages for Purchase, 5 stages for Rental) */}
+                    {/* Stage Progress Bar */}
                     {b.status !== 'cancelled' && (
                       <ol
                         className={`grid gap-1.5 pt-1 ${
@@ -631,7 +672,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                           placeholder={
                             orderType === 'purchase'
                               ? 'e.g. Dispatched via Studio Courier · Serial verified & COD invoice enclosed'
-                              : 'e.g. Flight case packed · Driver Rahul (+91-98xxx) arriving at 6:30 AM'
+                              : 'e.g. Flight case packed · Driver Rahul arriving at 6:30 AM'
                           }
                           value={dispatchNotes[b.id] || ''}
                           onChange={(e) =>
@@ -860,9 +901,34 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
               {/* Availability Window Toggle: All the Time vs Available Till Date */}
               <div className="space-y-3 border-b border-[#1E2633] pb-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <span className="text-xs font-semibold text-slate-200">
-                    Availability Schedule
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    <span className="text-xs font-semibold text-slate-200">
+                      Availability Schedule
+                    </span>
+                    <Popover>
+                      <PopoverTrigger asChild>
+                        <button
+                          type="button"
+                          aria-label="How calendar availability works"
+                          className="rounded-full p-0.5 text-slate-400 hover:bg-[#1B2432] hover:text-amber-400 cursor-pointer"
+                        >
+                          <Info className="h-3.5 w-3.5" />
+                        </button>
+                      </PopoverTrigger>
+                      <PopoverContent align="start" className="w-72 text-xs text-slate-300 space-y-2">
+                        <p className="font-semibold text-white">
+                          Calendar Sync Rules
+                        </p>
+                        <p className="leading-relaxed">
+                          Blue dates are locked automatically whenever you{' '}
+                          <strong>Accept &amp; Confirm</strong> a booking
+                          request. Red dates are manually blocked by you and can
+                          be toggled anytime.
+                        </p>
+                      </PopoverContent>
+                    </Popover>
+                  </div>
+
                   <div className="inline-flex rounded-lg border border-[#242E3D] bg-[#0A0D12] p-0.5">
                     <button
                       type="button"

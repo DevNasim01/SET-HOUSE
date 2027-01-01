@@ -1,9 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { listBookings, createBooking } from '@/lib/store';
+import { MongoUnavailableError } from '@/lib/mongodb';
 
 export async function GET() {
-  const results = await listBookings();
-  return NextResponse.json({ results });
+  try {
+    const results = await listBookings();
+    return NextResponse.json({ results });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Failed to load bookings.';
+    return NextResponse.json(
+      { detail: message },
+      { status: err instanceof MongoUnavailableError ? 503 : 500 }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -39,6 +49,9 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'Failed to create booking.';
-    return NextResponse.json({ detail: message }, { status: 400 });
+    return NextResponse.json(
+      { detail: message },
+      { status: err instanceof MongoUnavailableError ? 503 : 400 }
+    );
   }
 }
