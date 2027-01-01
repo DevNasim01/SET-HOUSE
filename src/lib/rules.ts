@@ -177,7 +177,6 @@ export interface NewListingInput {
   owner_id?: string;
   owner_slug?: string;
   owner_name?: string;
-  verified?: boolean;
   availability_mode?: AvailabilityMode;
   available_until?: string | null;
   blocked_dates?: string[];
@@ -906,8 +905,8 @@ export function createListingRecordFromInput(
       ? Math.round(Number(input.price_rupees) * 100)
       : null;
 
-  const ownerName = input.owner_name || 'KinoGrip Studios Andheri';
-  const ownerSlug = input.owner_slug || slugifyOwner(ownerName);
+  const ownerName = input.owner_name || '';
+  const ownerSlug = input.owner_slug || (ownerName ? slugifyOwner(ownerName) : '');
   const isSale = kind === 'equipment_sale';
   const availabilityMode: AvailabilityMode =
     !isSale && input.availability_mode === 'until_date'
@@ -927,29 +926,20 @@ export function createListingRecordFromInput(
     price_unit: isSale ? 'item' : input.price_unit || 'day',
     condition: isSale ? input.condition || 'used' : null,
     active: input.active ?? true,
-    verified_until: input.verified !== false ? '2027-06-30' : null,
-    owner_id: input.owner_id || 'demo-vendor-1',
+    verified_until: null,
+    owner_id: input.owner_id || '',
     owner_slug: ownerSlug,
     owner_name: ownerName,
     owner_role: getKindLabel(kind),
-    rating: 4.9,
-    review_count: 14,
+    rating: null,
+    review_count: 0,
     ...normalizeListingMedia(
       input.media,
       input.cover_url,
       id,
       input.title.trim()
     ),
-    specs:
-      input.specs && input.specs.length > 0
-        ? input.specs
-        : [
-            isSale
-              ? 'Cash on Delivery & physical inspection included'
-              : 'Same-day pickup & dispatch',
-            'SetHouse Verified partner',
-            'GST invoice available',
-          ],
+    specs: input.specs ? [...input.specs] : [],
     availability_mode: availabilityMode,
     available_until:
       !isSale && availabilityMode === 'until_date' && input.available_until
@@ -958,7 +948,7 @@ export function createListingRecordFromInput(
     blocked_dates:
       !isSale && input.blocked_dates ? [...input.blocked_dates].sort() : [],
     booked_dates: [],
-    distance_km: 3.4,
+    distance_km: null,
     created_at: new Date().toISOString(),
   };
 }

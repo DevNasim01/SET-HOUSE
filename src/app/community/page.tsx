@@ -8,7 +8,7 @@ import { Card } from '@/components/ui/card';
 import { useApp } from '@/components/app-provider';
 
 export default function CommunityPage() {
-  const { stopLoader, toast } = useApp();
+  const { stopLoader } = useApp();
 
   useEffect(() => {
     stopLoader();
@@ -34,8 +34,8 @@ export default function CommunityPage() {
             No community posts yet
           </h2>
           <p className="text-sm text-slate-400 leading-relaxed">
-            This community feed is an empty placeholder for Phase 1. Explore
-            active equipment and studio listings or publish a new listing below.
+            Community posting is not available yet. Explore equipment and
+            studio listings in the meantime.
           </p>
         </div>
 
@@ -52,15 +52,6 @@ export default function CommunityPage() {
               Publish New Listing
             </Button>
           </Link>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() =>
-              toast('Demo requirement post button clicked', 'info')
-            }
-          >
-            Demo Post Requirement
-          </Button>
         </div>
       </Card>
     </div>

@@ -8,7 +8,7 @@ import { Card } from '@/components/ui/card';
 import { useApp } from '@/components/app-provider';
 
 export default function MessagesPage() {
-  const { stopLoader, toast } = useApp();
+  const { stopLoader } = useApp();
 
   useEffect(() => {
     stopLoader();
@@ -31,11 +31,10 @@ export default function MessagesPage() {
         </div>
         <div className="space-y-1.5 max-w-md mx-auto">
           <h2 className="text-lg font-bold text-white">
-            No messages in this prototype view
+            No messages yet
           </h2>
           <p className="text-sm text-slate-400 leading-relaxed">
-            Messaging is intentionally kept as an empty placeholder in Phase 1 so
-            we can focus on New Listings and the 6-stage Booking flow.
+            Messages will appear here when the messaging feature is available.
           </p>
         </div>
 
@@ -52,15 +51,6 @@ export default function MessagesPage() {
               Create New Listing
             </Button>
           </Link>
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() =>
-              toast('Demo chat placeholder triggered — Phase 1 prototype', 'info')
-            }
-          >
-            Demo Chat Action
-          </Button>
         </div>
       </Card>
     </div>

@@ -262,9 +262,12 @@ function HomeContent() {
     }
 
     fetch(`/api/listings?${params.toString()}`)
-      .then((r) => {
-        if (!r.ok) throw new Error(`Request failed (${r.status}).`);
-        return r.json();
+      .then(async (r) => {
+        const data = await r.json();
+        if (!r.ok) {
+          throw new Error(data.detail || `Request failed (${r.status}).`);
+        }
+        return data;
       })
       .then((data) => {
         if (cancelled) return;
@@ -272,12 +275,14 @@ function HomeContent() {
         setTotalCount(data.total || 0);
         setListingError('');
       })
-      .catch(() => {
+      .catch((err: unknown) => {
         if (cancelled) return;
         setListings([]);
         setTotalCount(0);
         setListingError(
-          'Could not load listings. Check your connection and try again.'
+          err instanceof Error
+            ? err.message
+            : 'Could not load listings. Check your connection and try again.'
         );
       })
       .finally(() => {
@@ -691,8 +696,7 @@ function HomeContent() {
                 No listings matched this filter
               </h3>
               <p className="text-sm text-slate-400 max-w-md mx-auto">
-                Providers are joining every week — try resetting your filters or
-                publish a new listing right now to test the prototype.
+                Try resetting your filters or publish a new listing.
               </p>
             </div>
             <div className="flex flex-wrap items-center justify-center gap-3">

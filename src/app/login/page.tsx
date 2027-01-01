@@ -7,7 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { useApp } from '@/components/app-provider';
 
-export default function DemoLoginPage() {
+export default function LoginPage() {
   const router = useRouter();
   const { stopLoader } = useApp();
 
@@ -24,12 +24,11 @@ export default function DemoLoginPage() {
 
         <div className="space-y-2">
           <h1 className="text-2xl font-extrabold text-white">
-            Prototype Demo Access
+            Continue to SetHouse
           </h1>
           <p className="text-sm text-slate-400 leading-relaxed">
-            No login is required. Explore listings and book shoot dates on
-            Explore, or manage your profile, listings, and booking requests in
-            My Account.
+            Explore listings and bookings or manage your profile, listings, and
+            requests under your current account.
           </p>
         </div>
 

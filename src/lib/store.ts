@@ -1,10 +1,6 @@
 import { getMongoDb } from './mongodb';
-import {
-  DEMO_USER,
-  DEMO_LISTINGS,
-  DEMO_BOOKINGS,
-  DEMO_SHORTLIST,
-} from './demo-data';
+import { CURRENT_USER } from './current-user';
+import type { Db } from 'mongodb';
 import {
   ListingRecord,
   BookingRecord,
@@ -27,94 +23,64 @@ import {
 } from './rules';
 import { getCategoryLabel, getKindLabel } from './taxonomy';
 
-interface DemoStoreState {
-  listings: ListingRecord[];
-  bookings: BookingRecord[];
-  shortlist: string[];
-  baseBookedDatesByListing: Record<string, string[]>;
-}
-
 declare global {
-  var _sethouseDemoStore: DemoStoreState | undefined;
-  var _sethouseMongoSeeded: boolean | undefined;
+  var _sethouseMongoReady: boolean | undefined;
 }
 
-function getLocalStore(): DemoStoreState {
-  if (!global._sethouseDemoStore) {
-    const baseBookedDatesByListing: Record<string, string[]> = {};
-    for (const l of DEMO_LISTINGS) {
-      const confirmedFromBookings = new Set<string>();
-      for (const b of DEMO_BOOKINGS) {
-        if (b.listing_id === l.id && isBookingLockingDates(b)) {
-          for (const d of expandDateRange(b.start_date, b.end_date)) {
-            confirmedFromBookings.add(d);
-          }
-        }
-      }
-      baseBookedDatesByListing[l.id] = l.booked_dates.filter(
-        (d) => !confirmedFromBookings.has(d)
-      );
-    }
+const LEGACY_DEMO_LISTING_IDS = [
+  'lst-fx6-mumbai',
+  'lst-sale-cooke',
+  'lst-alexa-mumbai',
+  'lst-studio-mumbai',
+  'lst-aputure-delhi',
+  'lst-dop-bengaluru',
+  'lst-gaffer-mumbai',
+  'lst-farmhouse-alibaug',
+  'lst-audio-hyd',
+];
 
-    global._sethouseDemoStore = {
-      listings: structuredClone(DEMO_LISTINGS),
-      bookings: structuredClone(DEMO_BOOKINGS),
-      shortlist: structuredClone(DEMO_SHORTLIST),
-      baseBookedDatesByListing,
-    };
-  }
-  return global._sethouseDemoStore;
-}
+const LEGACY_DEMO_BOOKING_IDS = [
+  'bk-1001',
+  'bk-1005',
+  'bk-1002',
+  'bk-1003',
+  'bk-1004',
+];
 
-async function ensureMongoSeeded() {
+async function ensureMongoReady(): Promise<Db> {
   const db = await getMongoDb();
-  if (!db) return null;
+  if (global._sethouseMongoReady) return db;
 
-  if (global._sethouseMongoSeeded) return db;
+  const listingsCol = db.collection<ListingRecord>('listings');
+  const bookingsCol = db.collection<BookingRecord>('bookings');
+  const shortlistCol =
+    db.collection<{ user_id: string; listing_ids: string[] }>('shortlists');
 
-  try {
-    const listingsCol = db.collection<ListingRecord>('listings');
-    const bookingsCol = db.collection<BookingRecord>('bookings');
-    const shortlistCol = db.collection<{ user_id: string; listing_ids: string[] }>('shortlists');
+  await Promise.all([
+    listingsCol.createIndex({ id: 1 }, { unique: true }),
+    listingsCol.createIndex({ owner_id: 1, active: 1 }),
+    bookingsCol.createIndex({ id: 1 }, { unique: true }),
+    bookingsCol.createIndex({ listing_id: 1, created_at: -1 }),
+    shortlistCol.createIndex({ user_id: 1 }, { unique: true }),
+  ]);
 
-    await Promise.all([
-      listingsCol.createIndex({ id: 1 }, { unique: true }),
-      listingsCol.createIndex({ owner_id: 1, active: 1 }),
-      bookingsCol.createIndex({ id: 1 }, { unique: true }),
-      bookingsCol.createIndex({ listing_id: 1, created_at: -1 }),
-      shortlistCol.createIndex({ user_id: 1 }, { unique: true }),
-    ]);
+  await Promise.all([
+    listingsCol.deleteMany({ id: { $in: LEGACY_DEMO_LISTING_IDS } }),
+    bookingsCol.deleteMany({ id: { $in: LEGACY_DEMO_BOOKING_IDS } }),
+    shortlistCol.updateMany(
+      { listing_ids: { $in: LEGACY_DEMO_LISTING_IDS } },
+      { $pull: { listing_ids: { $in: LEGACY_DEMO_LISTING_IDS } } }
+    ),
+  ]);
 
-    const listingCount = await listingsCol.countDocuments();
-    if (listingCount === 0) {
-      await listingsCol.insertMany(structuredClone(DEMO_LISTINGS));
-    }
-
-    const bookingCount = await bookingsCol.countDocuments();
-    if (bookingCount === 0) {
-      await bookingsCol.insertMany(structuredClone(DEMO_BOOKINGS));
-    }
-
-    const shortlistDoc = await shortlistCol.findOne({ user_id: DEMO_USER.id });
-    if (!shortlistDoc) {
-      await shortlistCol.insertOne({
-        user_id: DEMO_USER.id,
-        listing_ids: structuredClone(DEMO_SHORTLIST),
-      });
-    }
-
-    global._sethouseMongoSeeded = true;
-    return db;
-  } catch {
-    return null;
-  }
+  global._sethouseMongoReady = true;
+  return db;
 }
 
 async function reconcileBookingsInStore(
   bookings: BookingRecord[],
-  db: Awaited<ReturnType<typeof ensureMongoSeeded>>
+  db: Db
 ): Promise<BookingRecord[]> {
-  const local = getLocalStore();
   const updatedList: BookingRecord[] = [];
 
   for (const b of bookings) {
@@ -122,15 +88,9 @@ async function reconcileBookingsInStore(
     updatedList.push(updated);
 
     if (changed) {
-      const localIdx = local.bookings.findIndex((item) => item.id === updated.id);
-      if (localIdx !== -1) {
-        local.bookings[localIdx] = updated;
-      }
-      if (db) {
-        await db
-          .collection<BookingRecord>('bookings')
-          .updateOne({ id: updated.id }, { $set: updated });
-      }
+      await db
+        .collection<BookingRecord>('bookings')
+        .updateOne({ id: updated.id }, { $set: updated });
     }
   }
 
@@ -140,57 +100,40 @@ async function reconcileBookingsInStore(
 async function syncListingBookedDates(
   listingId: string
 ): Promise<ListingRecord | null> {
-  const db = await ensureMongoSeeded();
-  const local = getLocalStore();
-
-  let listing: ListingRecord | null = null;
-  let allBookingsForListing: BookingRecord[] = [];
-
-  if (db) {
-    listing = await db
-      .collection<ListingRecord>('listings')
-      .findOne({ id: listingId }, { projection: { _id: 0 } });
-    allBookingsForListing = await db
-      .collection<BookingRecord>('bookings')
-      .find({ listing_id: listingId }, { projection: { _id: 0 } })
-      .toArray();
-  } else {
-    listing = local.listings.find((l) => l.id === listingId) || null;
-    allBookingsForListing = local.bookings.filter(
-      (b) => b.listing_id === listingId
-    );
-  }
+  const db = await ensureMongoReady();
+  const listing = await db
+    .collection<ListingRecord>('listings')
+    .findOne({ id: listingId }, { projection: { _id: 0 } });
 
   if (!listing) return null;
-  if (listing.kind === 'equipment_sale') {
-    listing.booked_dates = [];
-    return listing;
-  }
+  const allBookingsForListing = await db
+    .collection<BookingRecord>('bookings')
+    .find({ listing_id: listingId }, { projection: { _id: 0 } })
+    .toArray();
+  const reconciledBookings = await reconcileBookingsInStore(
+    allBookingsForListing,
+    db
+  );
+  const nextBooked = new Set<string>();
 
-  const baseDates = local.baseBookedDatesByListing[listingId] || [];
-  const nextBooked = new Set<string>(baseDates);
-
-  for (const b of allBookingsForListing) {
-    if (isBookingLockingDates(b)) {
-      for (const d of expandDateRange(b.start_date, b.end_date)) {
-        nextBooked.add(d);
+  if (listing.kind !== 'equipment_sale') {
+    for (const booking of reconciledBookings) {
+      if (isBookingLockingDates(booking)) {
+        for (const date of expandDateRange(
+          booking.start_date,
+          booking.end_date
+        )) {
+          nextBooked.add(date);
+        }
       }
     }
   }
 
   const booked_dates = Array.from(nextBooked).sort();
   listing.booked_dates = booked_dates;
-
-  const localListing = local.listings.find((l) => l.id === listingId);
-  if (localListing) {
-    localListing.booked_dates = booked_dates;
-  }
-
-  if (db) {
-    await db
-      .collection<ListingRecord>('listings')
-      .updateOne({ id: listingId }, { $set: { booked_dates } });
-  }
+  await db
+    .collection<ListingRecord>('listings')
+    .updateOne({ id: listingId }, { $set: { booked_dates } });
 
   return listing;
 }
@@ -200,21 +143,12 @@ export async function listListings(
   includeInactive = false,
   ownerId?: string
 ): Promise<ListingRecord[]> {
-  const db = await ensureMongoSeeded();
-  let all: ListingRecord[];
-
-  if (db) {
-    const query = ownerId ? { owner_id: String(ownerId) } : {};
-    all = await db
-      .collection<ListingRecord>('listings')
-      .find(query, { projection: { _id: 0 } })
-      .toArray();
-  } else {
-    all = getLocalStore().listings;
-    if (ownerId) {
-      all = all.filter((l) => l.owner_id === ownerId);
-    }
-  }
+  const db = await ensureMongoReady();
+  const query = ownerId ? { owner_id: String(ownerId) } : {};
+  const all = await db
+    .collection<ListingRecord>('listings')
+    .find(query, { projection: { _id: 0 } })
+    .toArray();
 
   if (includeInactive) {
     return [...all].sort(
@@ -231,29 +165,19 @@ export async function getListingById(id: string): Promise<{
   bookings: BookingRecord[];
 } | null> {
   const safeId = String(id);
-  const db = await ensureMongoSeeded();
-  const local = getLocalStore();
+  const db = await ensureMongoReady();
 
   const listing = await syncListingBookedDates(safeId);
   if (!listing) return null;
 
-  let rawBookings: BookingRecord[];
-  let shortlisted = local.shortlist.includes(safeId);
-
-  if (db) {
-    rawBookings = await db
-      .collection<BookingRecord>('bookings')
-      .find({ listing_id: safeId }, { projection: { _id: 0 } })
-      .toArray();
-    const slDoc = await db
-      .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
-      .findOne({ user_id: DEMO_USER.id });
-    if (slDoc) {
-      shortlisted = slDoc.listing_ids.includes(safeId);
-    }
-  } else {
-    rawBookings = local.bookings.filter((b) => b.listing_id === safeId);
-  }
+  const rawBookings = await db
+    .collection<BookingRecord>('bookings')
+    .find({ listing_id: safeId }, { projection: { _id: 0 } })
+    .toArray();
+  const shortlist = await db
+    .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
+    .findOne({ user_id: CURRENT_USER.id });
+  const shortlisted = shortlist?.listing_ids.includes(safeId) ?? false;
 
   const reconciled = await reconcileBookingsInStore(rawBookings, db);
   const bookings = reconciled.sort(
@@ -275,21 +199,15 @@ export async function createListing(
   const record = createListingRecordFromInput(
     {
       ...input,
-      owner_id: input.owner_id || DEMO_USER.id,
-      owner_slug: input.owner_slug || DEMO_USER.slug,
-      owner_name: input.owner_name || DEMO_USER.studioName,
+      owner_id: input.owner_id || CURRENT_USER.id,
+      owner_slug: input.owner_slug || CURRENT_USER.slug,
+      owner_name: input.owner_name || CURRENT_USER.studioName,
     },
     id
   );
 
-  const local = getLocalStore();
-  local.baseBookedDatesByListing[id] = [];
-  local.listings.unshift(record);
-
-  const db = await ensureMongoSeeded();
-  if (db) {
-    await db.collection<ListingRecord>('listings').insertOne({ ...record });
-  }
+  const db = await ensureMongoReady();
+  await db.collection<ListingRecord>('listings').insertOne({ ...record });
 
   return record;
 }
@@ -362,48 +280,28 @@ export async function updateListing(
     booked_dates: isSale ? [] : current.booked_dates,
   };
 
-  const local = getLocalStore();
-  const idx = local.listings.findIndex((l) => l.id === safeId);
-  if (idx !== -1) {
-    local.listings[idx] = updated;
-  }
-
-  const db = await ensureMongoSeeded();
-  if (db) {
-    await db
-      .collection<ListingRecord>('listings')
-      .updateOne({ id: safeId }, { $set: updated });
-  }
+  const db = await ensureMongoReady();
+  const result = await db
+    .collection<ListingRecord>('listings')
+    .updateOne({ id: safeId }, { $set: updated });
+  if (!result.matchedCount) return null;
 
   return updated;
 }
 
 export async function deleteListing(id: string): Promise<boolean> {
   const safeId = String(id);
-  const local = getLocalStore();
-  const idx = local.listings.findIndex((l) => l.id === safeId);
-  const existedLocally = idx !== -1;
-
-  if (existedLocally) {
-    local.listings.splice(idx, 1);
-  }
-  local.shortlist = local.shortlist.filter((itemId) => itemId !== safeId);
-
-  const db = await ensureMongoSeeded();
-  if (db) {
-    const res = await db
-      .collection<ListingRecord>('listings')
-      .deleteOne({ id: safeId });
-    await db
-      .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
-      .updateOne(
-        { user_id: DEMO_USER.id },
-        { $pull: { listing_ids: safeId } }
-      );
-    return existedLocally || res.deletedCount > 0;
-  }
-
-  return existedLocally;
+  const db = await ensureMongoReady();
+  const res = await db
+    .collection<ListingRecord>('listings')
+    .deleteOne({ id: safeId });
+  await db
+    .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
+    .updateMany(
+      { listing_ids: safeId },
+      { $pull: { listing_ids: safeId } }
+    );
+  return res.deletedCount > 0;
 }
 
 export async function toggleBlockedDate(
@@ -429,18 +327,10 @@ export async function toggleBlockedDate(
   }
   const blocked_dates = Array.from(blockedSet).sort();
 
-  const local = getLocalStore();
-  const listing = local.listings.find((l) => l.id === safeId);
-  if (listing) {
-    listing.blocked_dates = blocked_dates;
-  }
-
-  const db = await ensureMongoSeeded();
-  if (db) {
-    await db
-      .collection<ListingRecord>('listings')
-      .updateOne({ id: safeId }, { $set: { blocked_dates } });
-  }
+  const db = await ensureMongoReady();
+  await db
+    .collection<ListingRecord>('listings')
+    .updateOne({ id: safeId }, { $set: { blocked_dates } });
 
   return {
     blocked_dates,
@@ -470,26 +360,18 @@ export async function updateListingAvailabilityWindow(
     available_until: nextUntil,
   };
 
-  const local = getLocalStore();
-  const idx = local.listings.findIndex((l) => l.id === safeId);
-  if (idx !== -1) {
-    local.listings[idx] = updated;
-  }
-
-  const db = await ensureMongoSeeded();
-  if (db) {
-    await db
-      .collection<ListingRecord>('listings')
-      .updateOne(
-        { id: safeId },
-        {
-          $set: {
-            availability_mode: availabilityMode,
-            available_until: nextUntil,
-          },
-        }
-      );
-  }
+  const db = await ensureMongoReady();
+  await db
+    .collection<ListingRecord>('listings')
+    .updateOne(
+      { id: safeId },
+      {
+        $set: {
+          availability_mode: availabilityMode,
+          available_until: nextUntil,
+        },
+      }
+    );
 
   return updated;
 }
@@ -497,21 +379,12 @@ export async function updateListingAvailabilityWindow(
 export async function listBookings(
   listingId?: string
 ): Promise<BookingRecord[]> {
-  const db = await ensureMongoSeeded();
-  let all: BookingRecord[];
-
-  if (db) {
-    const query = listingId ? { listing_id: String(listingId) } : {};
-    all = await db
-      .collection<BookingRecord>('bookings')
-      .find(query, { projection: { _id: 0 } })
-      .toArray();
-  } else {
-    all = getLocalStore().bookings;
-    if (listingId) {
-      all = all.filter((b) => b.listing_id === listingId);
-    }
-  }
+  const db = await ensureMongoReady();
+  const query = listingId ? { listing_id: String(listingId) } : {};
+  const all = await db
+    .collection<BookingRecord>('bookings')
+    .find(query, { projection: { _id: 0 } })
+    .toArray();
 
   const reconciled = await reconcileBookingsInStore(all, db);
   return reconciled.sort(
@@ -524,16 +397,10 @@ export async function getBookingById(
   id: string
 ): Promise<BookingRecord | null> {
   const safeId = String(id);
-  const db = await ensureMongoSeeded();
-  let booking: BookingRecord | null = null;
-
-  if (db) {
-    booking = await db
-      .collection<BookingRecord>('bookings')
-      .findOne({ id: safeId }, { projection: { _id: 0 } });
-  } else {
-    booking = getLocalStore().bookings.find((b) => b.id === safeId) || null;
-  }
+  const db = await ensureMongoReady();
+  const booking = await db
+    .collection<BookingRecord>('bookings')
+    .findOne({ id: safeId }, { projection: { _id: 0 } });
 
   if (!booking) return null;
   const [reconciled] = await reconcileBookingsInStore([booking], db);
@@ -592,7 +459,7 @@ export async function createBooking(input: {
   const customerName =
     typeof input.customer_name === 'string' && input.customer_name.trim()
       ? input.customer_name.trim()
-      : `${DEMO_USER.name} (${DEMO_USER.studioName})`;
+      : `${CURRENT_USER.name} (${CURRENT_USER.studioName})`;
   const now = new Date().toISOString();
   const fulfillmentMode: FulfillmentMode = isPurchase
     ? 'delivery'
@@ -600,13 +467,16 @@ export async function createBooking(input: {
       ? 'pickup'
       : 'delivery';
 
-  const estimatedQuotePaise =
-    listing.price_paise !== null
-      ? isPurchase
-        ? listing.price_paise
-        : listing.price_paise * days
-      : 1500000;
-  const quoteBreakdown = calculateBookingQuoteBreakdown(estimatedQuotePaise);
+  const quoteBreakdown =
+    listing.price_paise === null
+      ? {
+          quote_paise: null,
+          fee_paise: null,
+          provider_net_paise: null,
+        }
+      : calculateBookingQuoteBreakdown(
+          isPurchase ? listing.price_paise : listing.price_paise * days
+        );
 
   const briefText =
     typeof input.brief === 'string' && input.brief.trim()
@@ -653,13 +523,8 @@ export async function createBooking(input: {
     created_at: now,
   };
 
-  const local = getLocalStore();
-  local.bookings.unshift(record);
-
-  const db = await ensureMongoSeeded();
-  if (db) {
-    await db.collection<BookingRecord>('bookings').insertOne({ ...record });
-  }
+  const db = await ensureMongoReady();
+  await db.collection<BookingRecord>('bookings').insertOne({ ...record });
 
   return record;
 }
@@ -684,43 +549,26 @@ export async function performBookingAction(
     throw new Error('Booking not found.');
   }
 
-  const local = getLocalStore();
-  const db = await ensureMongoSeeded();
+  const db = await ensureMongoReady();
 
   if (action === 'accept_confirm' && existing.order_type === 'rental') {
     const requestedDates = expandDateRange(
       existing.start_date,
       existing.end_date
     );
-    const localListing = local.listings.find(
-      (l) => l.id === existing.listing_id
-    );
-    if (localListing) {
-      localListing.blocked_dates = localListing.blocked_dates.filter(
-        (d) => !requestedDates.includes(d)
+    await db
+      .collection<ListingRecord>('listings')
+      .updateOne(
+        { id: existing.listing_id },
+        { $pull: { blocked_dates: { $in: requestedDates } } }
       );
-    }
-    if (db) {
-      await db
-        .collection<ListingRecord>('listings')
-        .updateOne(
-          { id: existing.listing_id },
-          { $pull: { blocked_dates: { $in: requestedDates } } }
-        );
-    }
   }
 
   const updated = applyBookingAction(existing, action, payload);
 
-  const localIdx = local.bookings.findIndex((b) => b.id === safeBookingId);
-  if (localIdx !== -1) {
-    local.bookings[localIdx] = updated;
-  }
-  if (db) {
-    await db
-      .collection<BookingRecord>('bookings')
-      .updateOne({ id: safeBookingId }, { $set: updated });
-  }
+  await db
+    .collection<BookingRecord>('bookings')
+    .updateOne({ id: safeBookingId }, { $set: updated });
 
   // If this was an equipment purchase and it just got Delivered -> auto-remove listing & cancel competing open requests
   let listingAutoRemoved = false;
@@ -751,13 +599,9 @@ export async function performBookingAction(
           },
         ],
       };
-      const cIdx = local.bookings.findIndex((b) => b.id === comp.id);
-      if (cIdx !== -1) local.bookings[cIdx] = cancelledComp;
-      if (db) {
-        await db
-          .collection<BookingRecord>('bookings')
-          .updateOne({ id: comp.id }, { $set: cancelledComp });
-      }
+      await db
+        .collection<BookingRecord>('bookings')
+        .updateOne({ id: comp.id }, { $set: cancelledComp });
     }
   } else {
     updatedListing = await syncListingBookedDates(updated.listing_id);
@@ -767,12 +611,9 @@ export async function performBookingAction(
   const { updated: reconciled, changed } =
     reconcileBookingLifecycleByDate(updated);
   if (changed) {
-    if (localIdx !== -1) local.bookings[localIdx] = reconciled;
-    if (db) {
-      await db
-        .collection<BookingRecord>('bookings')
-        .updateOne({ id: safeBookingId }, { $set: reconciled });
-    }
+    await db
+      .collection<BookingRecord>('bookings')
+      .updateOne({ id: safeBookingId }, { $set: reconciled });
   }
 
   return {
@@ -801,18 +642,10 @@ export async function updateBookingChecklist(
     checklist,
   };
 
-  const local = getLocalStore();
-  const idx = local.bookings.findIndex((b) => b.id === safeId);
-  if (idx !== -1) {
-    local.bookings[idx] = updated;
-  }
-
-  const db = await ensureMongoSeeded();
-  if (db) {
-    await db
-      .collection<BookingRecord>('bookings')
-      .updateOne({ id: safeId }, { $set: { checklist } });
-  }
+  const db = await ensureMongoReady();
+  await db
+    .collection<BookingRecord>('bookings')
+    .updateOne({ id: safeId }, { $set: { checklist } });
 
   return updated;
 }
@@ -840,74 +673,45 @@ export async function addBookingReview(
     review,
   };
 
-  const local = getLocalStore();
-  const idx = local.bookings.findIndex((b) => b.id === safeId);
-  if (idx !== -1) {
-    local.bookings[idx] = updated;
-  }
-
-  const db = await ensureMongoSeeded();
-  if (db) {
-    await db
-      .collection<BookingRecord>('bookings')
-      .updateOne({ id: safeId }, { $set: { review } });
-  }
+  const db = await ensureMongoReady();
+  await db
+    .collection<BookingRecord>('bookings')
+    .updateOne({ id: safeId }, { $set: { review } });
 
   return updated;
 }
 
 export async function getShortlistedListings(): Promise<ListingRecord[]> {
-  const db = await ensureMongoSeeded();
-  const local = getLocalStore();
-
-  if (db) {
-    const slDoc = await db
-      .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
-      .findOne({ user_id: DEMO_USER.id });
-    const ids = slDoc?.listing_ids || [];
-    if (ids.length === 0) return [];
-    return await db
-      .collection<ListingRecord>('listings')
-      .find({ id: { $in: ids } }, { projection: { _id: 0 } })
-      .toArray();
-  }
-
-  return local.listings.filter((l) => local.shortlist.includes(l.id));
+  const db = await ensureMongoReady();
+  const slDoc = await db
+    .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
+    .findOne({ user_id: CURRENT_USER.id });
+  const ids = slDoc?.listing_ids || [];
+  if (ids.length === 0) return [];
+  return db
+    .collection<ListingRecord>('listings')
+    .find({ id: { $in: ids } }, { projection: { _id: 0 } })
+    .toArray();
 }
 
 export async function toggleShortlistItem(listingId: string): Promise<boolean> {
   const safeId = String(listingId);
-  const local = getLocalStore();
-  const idx = local.shortlist.indexOf(safeId);
-  let nextShortlisted: boolean;
+  const db = await ensureMongoReady();
+  const shortlists = db.collection<{
+    user_id: string;
+    listing_ids: string[];
+  }>('shortlists');
+  const current = await shortlists.findOne({ user_id: CURRENT_USER.id });
+  const wasShortlisted = current?.listing_ids.includes(safeId) ?? false;
+  const update = wasShortlisted
+    ? { $pull: { listing_ids: safeId } }
+    : { $addToSet: { listing_ids: safeId } };
 
-  if (idx !== -1) {
-    local.shortlist.splice(idx, 1);
-    nextShortlisted = false;
-  } else {
-    local.shortlist.push(safeId);
-    nextShortlisted = true;
-  }
+  await shortlists.updateOne(
+    { user_id: CURRENT_USER.id },
+    update,
+    { upsert: true }
+  );
 
-  const db = await ensureMongoSeeded();
-  if (db) {
-    if (nextShortlisted) {
-      await db
-        .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
-        .updateOne(
-          { user_id: DEMO_USER.id },
-          { $addToSet: { listing_ids: safeId } },
-          { upsert: true }
-        );
-    } else {
-      await db
-        .collection<{ user_id: string; listing_ids: string[] }>('shortlists')
-        .updateOne(
-          { user_id: DEMO_USER.id },
-          { $pull: { listing_ids: safeId } }
-        );
-    }
-  }
-
-  return nextShortlisted;
+  return !wasShortlisted;
 }

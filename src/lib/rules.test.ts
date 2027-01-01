@@ -327,6 +327,12 @@ test('filterAndSortListings filters by city, query, and availability window', ()
     'l2'
   );
 
+  assert.equal(l1.verified_until, null);
+  assert.equal(l1.rating, null);
+  assert.equal(l1.review_count, 0);
+  assert.equal(l1.distance_km, null);
+  assert.deepEqual(l1.specs, []);
+
   const mumbaiOnly = filterAndSortListings([l1, l2], { city: 'Mumbai' });
   assert.equal(mumbaiOnly.length, 1);
   assert.equal(mumbaiOnly[0].id, 'l1');

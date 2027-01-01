@@ -7,7 +7,6 @@ import {
   Check,
   Plus,
   Trash2,
-  Wand2,
   Calendar,
   ImagePlus,
   Star,
@@ -37,70 +36,6 @@ import { CloudinaryPhoto } from '@/components/cloudinary-photo';
 import { AvailabilityCalendar } from '@/components/availability-calendar';
 import { useApp } from '@/components/app-provider';
 
-interface DemoTemplate {
-  label: string;
-  kind: ListingKind;
-  category: string;
-  title: string;
-  description: string;
-  city: string;
-  price: string;
-  unit: PriceUnit;
-  specs: string[];
-}
-
-const DEMO_TEMPLATES: DemoTemplate[] = [
-  {
-    label: 'RED V-Raptor 8K VV Kit',
-    kind: 'equipment_hire',
-    category: 'cinema-camera',
-    title: 'RED V-Raptor 8K VV + 4x 2TB CFexpress & Tilta Production Armor',
-    description:
-      'Complete RED V-Raptor 8K VistaVision production package in Andheri West. Includes DSMC3 7" Touch LCD, 4x RED PRO CFexpress 2TB cards, RF-to-PL mount with electronic ND filter pack, and 6x Micro V-Mount 150Wh batteries. Experienced 1st AC / attendant available.',
-    city: 'Mumbai',
-    price: '16500',
-    unit: 'day',
-    specs: [
-      '8K VV 120fps REDCODE RAW',
-      'RF-to-PL Electronic ND Adapter',
-      '4x 2TB RED CFexpress Media + Reader',
-      '6x 150Wh V-Mount Batteries',
-    ],
-  },
-  {
-    label: 'Steadicam & Trinity Operator',
-    kind: 'professional',
-    category: 'steadicam-operator',
-    title: 'Vikramaditya Rao — ARRI Trinity Gen2 & Steadicam M-2 Owner-Operator',
-    description:
-      '10+ years operating Steadicam and ARRI Trinity 2 stabilization rigs for feature films, commercial long-takes, and live concert broadcasts. Package includes personal ARRI Trinity Gen2 sled, Volt horizon stabilization, Klasik vest, and wireless video feed.',
-    city: 'Mumbai',
-    price: '32000',
-    unit: 'shift',
-    specs: [
-      'ARRI Trinity Gen2 + Steadicam M-2 Rig Included',
-      'Teradek Bolt 6 XT Wireless Director Feed',
-      '12-Hour Commercial Shift + Rig Technician',
-    ],
-  },
-  {
-    label: 'Chroma & Motion Control Stage',
-    kind: 'facility',
-    category: 'chroma-studio',
-    title: 'Floor B — 3,200 sq.ft Pre-Lit Chroma Green Stage & 63A 3-Phase Grid',
-    description:
-      'Pre-lit 3-wall chroma green sound stage in Goregaon East with pre-rigged ARRI SkyPanel S60-C overhead space lights on DMX dimmer board. Acoustic treatment for sync dialogue, drive-in loading dock, client viewing room, and 2 makeup stations.',
-    city: 'Mumbai',
-    price: '28000',
-    unit: 'shift',
-    specs: [
-      '3,200 sq.ft Floor + 22ft Grid Height',
-      '12x Pre-Rigged Overhead SkyPanel S60-C Lights',
-      '63A 3-Phase Silent Power + Backup DG',
-    ],
-  },
-];
-
 interface ListingPhotoDraft extends ListingMediaItem {
   file?: File;
 }
@@ -121,7 +56,6 @@ export function ListingForm({ listingId }: { listingId?: string }) {
   const [priceUnit, setPriceUnit] = useState<PriceUnit>('day');
   const [condition, setCondition] = useState<'new' | 'used'>('used');
   const [active, setActive] = useState<boolean>(true);
-  const [verified, setVerified] = useState<boolean>(true);
 
   const [photos, setPhotos] = useState<ListingPhotoDraft[]>([]);
   const [uploadingPhotos, setUploadingPhotos] = useState<boolean>(false);
@@ -138,11 +72,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
   });
   const [blockedDates, setBlockedDates] = useState<string[]>([]);
   const [bookedDates, setBookedDates] = useState<string[]>([]);
-  const [specs, setSpecs] = useState<string[]>([
-    'Same-day pickup & dispatch',
-    'SetHouse Verified inspection passed',
-    'GST invoice available',
-  ]);
+  const [specs, setSpecs] = useState<string[]>([]);
   const [newSpec, setNewSpec] = useState<string>('');
   const [error, setError] = useState<string>('');
   const [loadingExisting, setLoadingExisting] = useState<boolean>(
@@ -186,7 +116,6 @@ export function ListingForm({ listingId }: { listingId?: string }) {
         setPriceUnit(l.price_unit);
         if (l.condition) setCondition(l.condition);
         setActive(l.active);
-        setVerified(Boolean(l.verified_until));
         const loadedMedia = (l.media || [])
           .filter((m) => m.kind === 'photo')
           .slice(0, MAX_LISTING_PHOTOS);
@@ -227,19 +156,6 @@ export function ListingForm({ listingId }: { listingId?: string }) {
     } else if (priceUnit === 'item') {
       setPriceUnit('day');
     }
-  }
-
-  function applyDemoTemplate(tpl: DemoTemplate) {
-    setKind(tpl.kind);
-    setCategory(tpl.category);
-    setTitle(tpl.title);
-    setDescription(tpl.description);
-    setCity(tpl.city);
-    setPriceRupees(tpl.price);
-    setPriceUnit(tpl.unit);
-    setSpecs(tpl.specs);
-    setError('');
-    toast(`Loaded "${tpl.label}" preset into form`, 'info');
   }
 
   function handleFileUpload(fileList: FileList | null) {
@@ -437,7 +353,6 @@ export function ListingForm({ listingId }: { listingId?: string }) {
         price_unit: isSale ? 'item' : priceUnit,
         condition: isSale ? condition : null,
         active,
-        verified,
         specs,
         cover_url: mediaPhotos[0]?.url || null,
         media: mediaPhotos,
@@ -501,13 +416,13 @@ export function ListingForm({ listingId }: { listingId?: string }) {
     price_unit: kind === 'equipment_sale' ? 'item' : priceUnit,
     condition: kind === 'equipment_sale' ? condition : null,
     active,
-    verified_until: verified ? '2027-08-30' : null,
+    verified_until: null,
     owner_id: currentUser.id,
     owner_slug: currentUser.slug,
     owner_name: currentUser.studioName,
     owner_role: getKindLabel(kind),
-    rating: 4.9,
-    review_count: 12,
+    rating: null,
+    review_count: 0,
     cover_url: photos[0]?.url || null,
     media: photos,
     specs,
@@ -516,7 +431,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
       availabilityMode === 'until_date' ? availableUntil : null,
     blocked_dates: blockedDates,
     booked_dates: bookedDates,
-    distance_km: 2.8,
+    distance_km: null,
     created_at: new Date().toISOString(),
   };
 
@@ -534,30 +449,6 @@ export function ListingForm({ listingId }: { listingId?: string }) {
   return (
     <div className="grid gap-8 lg:grid-cols-[1fr_360px]">
       <div className="space-y-6">
-        {/* Demo Quick-Fill Templates Bar */}
-        {!listingId && (
-          <Card className="p-4 border-amber-500/25 bg-[#121824]">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-2 text-xs font-semibold text-amber-400">
-                <Wand2 className="h-4 w-4" />
-                <span>Quick-Fill Demo Presets (1-Click Prototype Test):</span>
-              </div>
-              <div className="flex flex-wrap gap-2">
-                {DEMO_TEMPLATES.map((tpl) => (
-                  <button
-                    key={tpl.label}
-                    type="button"
-                    onClick={() => applyDemoTemplate(tpl)}
-                    className="rounded-lg border border-[#283344] bg-[#0A0D12] px-3 py-1.5 text-xs font-medium text-slate-200 transition-all hover:border-amber-500/60 hover:text-amber-300 active:scale-[0.98] cursor-pointer whitespace-nowrap shrink-0"
-                  >
-                    {tpl.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </Card>
-        )}
-
         <form onSubmit={handleSubmit} className="space-y-6">
           {error && (
             <motion.div
@@ -1014,15 +905,6 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                 <span>Visible in public search</span>
               </label>
 
-              <label className="flex items-center gap-2.5 text-sm text-slate-200 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={verified}
-                  onChange={(e) => setVerified(e.target.checked)}
-                  className="h-4 w-4 rounded accent-emerald-500"
-                />
-                <span>Include SetHouse Verified inspection status</span>
-              </label>
             </div>
           </Card>
 

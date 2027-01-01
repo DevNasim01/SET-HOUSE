@@ -40,17 +40,6 @@ import { Textarea } from '@/components/ui/textarea';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/components/app-provider';
 
-const DEMO_RENTAL_BRIEFS = [
-  '2-day D2C commercial shoot at Stage 4 Madh Island. Delivery at 6:30 AM.',
-  '3-day music video shoot in Alibaug. Require camera attendant & backup batteries.',
-  '1-shift corporate brand film in Bandra BKC. GST invoice required.',
-];
-
-const DEMO_PURCHASE_ADDRESSES = [
-  'Studio 12, Off Veera Desai Road, Andheri West, Mumbai 400053',
-  '204 Film Trade Centre, Goregaon East, Mumbai 400063',
-];
-
 export default function ListingDetailPage() {
   const params = useParams<{ id: string }>();
   const id = params?.id || '';
@@ -694,21 +683,6 @@ export default function ListingDetailPage() {
                       setBookingError('');
                     }}
                   />
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {DEMO_PURCHASE_ADDRESSES.map((addr, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => {
-                          setShippingAddress(addr);
-                          setBookingError('');
-                        }}
-                        className="rounded border border-[#242E3D] bg-[#0D1118] px-2 py-0.5 text-[11px] text-slate-400 hover:border-amber-500/50 hover:text-slate-200 cursor-pointer transition-colors"
-                      >
-                        Fill {idx === 0 ? 'Andheri Studio' : 'Goregaon Office'}
-                      </button>
-                    ))}
-                  </div>
                 </div>
               )}
 
@@ -736,20 +710,6 @@ export default function ListingDetailPage() {
                   onChange={(e) => setBrief(e.target.value)}
                 />
 
-                {!isForSale && (
-                  <div className="mt-2 flex flex-wrap gap-1.5">
-                    {DEMO_RENTAL_BRIEFS.map((sample, idx) => (
-                      <button
-                        key={idx}
-                        type="button"
-                        onClick={() => setBrief(sample)}
-                        className="rounded border border-[#242E3D] bg-[#0D1118] px-2 py-1 text-[11px] text-slate-400 hover:border-amber-500/50 hover:text-slate-200 cursor-pointer transition-colors"
-                      >
-                        Demo brief #{idx + 1}
-                      </button>
-                    ))}
-                  </div>
-                )}
               </div>
 
               {bookingError && (

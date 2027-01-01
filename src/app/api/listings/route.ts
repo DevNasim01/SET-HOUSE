@@ -1,14 +1,19 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { listListings, createListing } from '@/lib/store';
-import { DEMO_USER } from '@/lib/demo-data';
-import { validateListingInput, ListingFilterParams } from '@/lib/rules';
+import { CURRENT_USER } from '@/lib/current-user';
+import {
+  validateListingInput,
+  ListingFilterParams,
+  NewListingInput,
+} from '@/lib/rules';
+import { MongoUnavailableError } from '@/lib/mongodb';
 
 export async function GET(req: NextRequest) {
   const sp = req.nextUrl.searchParams;
   const includeInactive = sp.get('all') === 'true' || sp.get('mine') === 'true';
   const ownerId =
     sp.get('mine') === 'true'
-      ? DEMO_USER.id
+      ? CURRENT_USER.id
       : sp.get('owner_id') || undefined;
 
   const filters: ListingFilterParams = {
@@ -24,28 +29,57 @@ export async function GET(req: NextRequest) {
     available_from: sp.get('available_from') || undefined,
   };
 
-  const results = await listListings(filters, includeInactive, ownerId);
-  const limit = Number(sp.get('limit')) || 50;
+  try {
+    const results = await listListings(filters, includeInactive, ownerId);
+    const limit = Number(sp.get('limit')) || 50;
 
-  return NextResponse.json({
-    total: results.length,
-    city: filters.city || null,
-    results: results.slice(0, limit),
-  });
+    return NextResponse.json({
+      total: results.length,
+      city: filters.city || null,
+      results: results.slice(0, limit),
+    });
+  } catch (err) {
+    const message =
+      err instanceof Error ? err.message : 'Failed to load listings.';
+    return NextResponse.json(
+      { detail: message },
+      { status: err instanceof MongoUnavailableError ? 503 : 500 }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {
+  let body: NewListingInput;
   try {
-    const body = await req.json();
-    const check = validateListingInput(body);
-    if (!check.valid) {
-      return NextResponse.json({ detail: check.error }, { status: 400 });
-    }
+    body = await req.json();
+  } catch {
+    return NextResponse.json(
+      { detail: 'Invalid listing request body.' },
+      { status: 400 }
+    );
+  }
+
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return NextResponse.json(
+      { detail: 'Invalid listing request body.' },
+      { status: 400 }
+    );
+  }
+
+  const check = validateListingInput(body);
+  if (!check.valid) {
+    return NextResponse.json({ detail: check.error }, { status: 400 });
+  }
+
+  try {
     const created = await createListing(body);
     return NextResponse.json(created, { status: 201 });
   } catch (err) {
     const message =
       err instanceof Error ? err.message : 'Failed to create listing.';
-    return NextResponse.json({ detail: message }, { status: 400 });
+    return NextResponse.json(
+      { detail: message },
+      { status: err instanceof MongoUnavailableError ? 503 : 500 }
+    );
   }
 }

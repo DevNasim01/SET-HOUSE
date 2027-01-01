@@ -18,7 +18,7 @@ import {
   TAXONOMY_SECTIONS,
   INDIAN_CITIES,
 } from '@/lib/taxonomy';
-import { DEMO_USER, DemoUserProfile } from '@/lib/demo-data';
+import { CURRENT_USER, CurrentUserProfile } from '@/lib/current-user';
 
 export type ToastTone = 'success' | 'error' | 'info';
 
@@ -36,7 +36,7 @@ interface TaxonomyData {
 }
 
 interface AppContextValue {
-  currentUser: DemoUserProfile;
+  currentUser: CurrentUserProfile;
   taxonomy: TaxonomyData;
   toast: (text: string, tone?: ToastTone) => void;
   startLoader: () => void;
@@ -52,7 +52,7 @@ const DEFAULT_TAXONOMY: TaxonomyData = {
 };
 
 const AppContext = createContext<AppContextValue>({
-  currentUser: DEMO_USER,
+  currentUser: CURRENT_USER,
   taxonomy: DEFAULT_TAXONOMY,
   toast: () => {},
   startLoader: () => {},
@@ -164,7 +164,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   return (
     <AppContext.Provider
       value={{
-        currentUser: DEMO_USER,
+        currentUser: CURRENT_USER,
         taxonomy,
         toast,
         startLoader,
