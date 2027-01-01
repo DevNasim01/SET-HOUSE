@@ -11,6 +11,9 @@ function parseCloudinaryHostCloudName(src: string): {
   cloudName: string;
 } {
   const trimmed = src.trim();
+  if (trimmed.startsWith('blob:') || trimmed.startsWith('data:')) {
+    return { isCloudinary: false, cloudName: DEFAULT_CLOUD_NAME };
+  }
   if (!trimmed.startsWith('http://') && !trimmed.startsWith('https://')) {
     return { isCloudinary: true, cloudName: DEFAULT_CLOUD_NAME };
   }

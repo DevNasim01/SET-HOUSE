@@ -25,8 +25,6 @@ import {
   FulfillmentMode,
   formatINR,
   calculateDaysBetween,
-  isDateAvailableForListing,
-  toLocalISODate,
 } from '@/lib/rules';
 import { PRICE_UNIT_LABELS } from '@/lib/taxonomy';
 import { ListingCoverVisual } from '@/components/listing-card';
@@ -119,24 +117,10 @@ export default function ListingDetailPage() {
     }
   }
 
-  function handleAutoPickAvailableDates() {
-    if (!listing) return;
-    for (let offset = 1; offset <= 180; offset++) {
-      const d1 = new Date();
-      d1.setDate(d1.getDate() + offset);
-      const d2 = new Date();
-      d2.setDate(d2.getDate() + offset + 1);
-      const s1 = toLocalISODate(d1);
-      const s2 = toLocalISODate(d2);
-      if (
-        isDateAvailableForListing(s1, listing) &&
-        isDateAvailableForListing(s2, listing)
-      ) {
-        setRange({ start: s1, end: s2 });
-        setBookingError('');
-        return;
-      }
-    }
+  function handlePickDate() {
+    document
+      .getElementById('shoot-date-picker')
+      ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   }
 
   async function handleOrderSubmit(e: React.FormEvent) {
@@ -522,7 +506,7 @@ export default function ListingDetailPage() {
               </div>
             </Card>
           ) : (
-            <Card className="p-6 space-y-5">
+            <Card id="shoot-date-picker" className="p-6 space-y-5">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="text-base font-bold text-white flex items-center gap-2">
@@ -605,7 +589,6 @@ export default function ListingDetailPage() {
                 </div>
               ) : (
                 <>
-                  {/* Selected Date Range Summary */}
                   <div className="rounded-lg border border-[#242E3D] bg-[#0A0D12] p-3.5 space-y-2">
                     <div className="flex items-center justify-between text-xs">
                       <span className="font-medium text-slate-400">
@@ -632,16 +615,13 @@ export default function ListingDetailPage() {
                         </span>
                       </div>
                     ) : (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs text-slate-400">
-                          Pick dates on calendar
-                        </span>
+                      <div className="flex justify-end">
                         <button
                           type="button"
-                          onClick={handleAutoPickAvailableDates}
-                          className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer whitespace-nowrap"
+                          onClick={handlePickDate}
+                          className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer"
                         >
-                          Auto-pick 2 open days
+                          Pick date
                         </button>
                       </div>
                     )}

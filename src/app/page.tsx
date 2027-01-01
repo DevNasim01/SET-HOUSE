@@ -158,6 +158,7 @@ function HomeContent() {
   const [listings, setListings] = useState<ListingRecord[]>([]);
   const [totalCount, setTotalCount] = useState<number>(0);
   const [loading, setLoading] = useState<boolean>(true);
+  const [listingError, setListingError] = useState<string>('');
   const [filtersOpen, setFiltersOpen] = useState<boolean>(false);
 
   const [maxPrice, setMaxPrice] = useState(searchParams.get('max_price') || '');
@@ -261,11 +262,23 @@ function HomeContent() {
     }
 
     fetch(`/api/listings?${params.toString()}`)
-      .then((r) => r.json())
+      .then((r) => {
+        if (!r.ok) throw new Error(`Request failed (${r.status}).`);
+        return r.json();
+      })
       .then((data) => {
         if (cancelled) return;
         setListings(data.results || []);
         setTotalCount(data.total || 0);
+        setListingError('');
+      })
+      .catch(() => {
+        if (cancelled) return;
+        setListings([]);
+        setTotalCount(0);
+        setListingError(
+          'Could not load listings. Check your connection and try again.'
+        );
       })
       .finally(() => {
         if (!cancelled) {
@@ -667,6 +680,10 @@ function HomeContent() {
         {/* Listings Grid or Loading Skeletons */}
         {loading ? (
           <ListingGridSkeleton count={6} />
+        ) : listingError ? (
+          <Card className="p-10 text-center">
+            <p className="text-sm text-rose-300">{listingError}</p>
+          </Card>
         ) : listings.length === 0 ? (
           <Card className="p-10 text-center space-y-4">
             <div className="space-y-1">

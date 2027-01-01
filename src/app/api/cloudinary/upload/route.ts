@@ -79,8 +79,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           code: 'CLOUDINARY_NOT_CONFIGURED',
-          detail:
-            'Add CLOUDINARY_URL in Settings → Secrets to upload local image files directly, or attach a Cloudinary sample / Public ID below.',
+          detail: 'Cloudinary uploads are not configured. Please try again later.',
         },
         { status: 503 }
       );

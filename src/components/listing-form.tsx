@@ -10,9 +10,7 @@ import {
   Wand2,
   Calendar,
   ImagePlus,
-  Loader2,
   Star,
-  AlertCircle,
 } from 'lucide-react';
 import {
   KINDS,
@@ -28,7 +26,6 @@ import {
   ListingMediaItem,
   AvailabilityMode,
   MAX_LISTING_PHOTOS,
-  isSafeMediaSource,
   toLocalISODate,
 } from '@/lib/rules';
 import { Button } from '@/components/ui/button';
@@ -104,17 +101,15 @@ const DEMO_TEMPLATES: DemoTemplate[] = [
   },
 ];
 
-const CLOUDINARY_SAMPLE_IDS = [
-  { id: 'cld-sample-5', label: 'Sample #1 (cld-sample-5)' },
-  { id: 'cld-sample-4', label: 'Sample #2 (cld-sample-4)' },
-  { id: 'cld-sample-3', label: 'Sample #3 (cld-sample-3)' },
-  { id: 'cld-sample-2', label: 'Sample #4 (cld-sample-2)' },
-];
+interface ListingPhotoDraft extends ListingMediaItem {
+  file?: File;
+}
 
 export function ListingForm({ listingId }: { listingId?: string }) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const photoSeqRef = useRef<number>(0);
+  const previewUrlsRef = useRef<Set<string>>(new Set());
   const { toast, startLoader, stopLoader, currentUser } = useApp();
 
   const [kind, setKind] = useState<ListingKind>('equipment_hire');
@@ -128,17 +123,11 @@ export function ListingForm({ listingId }: { listingId?: string }) {
   const [active, setActive] = useState<boolean>(true);
   const [verified, setVerified] = useState<boolean>(true);
 
-  const [photos, setPhotos] = useState<ListingMediaItem[]>([]);
-  const [photoInput, setPhotoInput] = useState<string>('');
+  const [photos, setPhotos] = useState<ListingPhotoDraft[]>([]);
   const [uploadingPhotos, setUploadingPhotos] = useState<boolean>(false);
   const [photoError, setPhotoError] = useState<string>('');
-  const [cloudinaryStatus, setCloudinaryStatus] = useState<{
-    configured: boolean;
-    cloudName: string;
-  }>({
-    configured: false,
-    cloudName: 'eue7ssql',
-  });
+  const [cloudinaryCloudName, setCloudinaryCloudName] =
+    useState<string>('eue7ssql');
 
   const [availabilityMode, setAvailabilityMode] =
     useState<AvailabilityMode>('always');
@@ -167,15 +156,18 @@ export function ListingForm({ listingId }: { listingId?: string }) {
     fetch('/api/cloudinary/upload')
       .then((r) => (r.ok ? r.json() : null))
       .then((data) => {
-        if (data) {
-          setCloudinaryStatus({
-            configured: Boolean(data.configured),
-            cloudName: data.cloudName || 'eue7ssql',
-          });
-        }
+        if (data?.cloudName) setCloudinaryCloudName(data.cloudName);
       })
       .catch(() => {});
   }, []);
+
+  useEffect(
+    () => () => {
+      previewUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      previewUrlsRef.current.clear();
+    },
+    []
+  );
 
   useEffect(() => {
     if (!listingId) return;
@@ -250,7 +242,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
     toast(`Loaded "${tpl.label}" preset into form`, 'info');
   }
 
-  async function handleFileUpload(fileList: FileList | null) {
+  function handleFileUpload(fileList: FileList | null) {
     if (!fileList || fileList.length === 0) return;
     setPhotoError('');
 
@@ -271,88 +263,37 @@ export function ListingForm({ listingId }: { listingId?: string }) {
       return;
     }
 
-    setUploadingPhotos(true);
-    startLoader();
-    try {
-      const fd = new FormData();
-      fd.append('existingCount', String(photos.length));
-      for (const f of selectedFiles) {
-        fd.append('files', f);
-      }
-
-      const res = await fetch('/api/cloudinary/upload', {
-        method: 'POST',
-        body: fd,
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.detail || 'Photo upload failed.');
-      }
-
-      const uploadedItems: ListingMediaItem[] = data.uploaded || [];
-      setPhotos((prev) =>
-        [...prev, ...uploadedItems].slice(0, MAX_LISTING_PHOTOS)
-      );
-      toast(
-        `Uploaded ${uploadedItems.length} photo${uploadedItems.length > 1 ? 's' : ''} to Cloudinary!`
-      );
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Upload failed.';
-      setPhotoError(msg);
-      toast(msg, 'error');
-    } finally {
-      setUploadingPhotos(false);
-      stopLoader();
-      if (fileInputRef.current) fileInputRef.current.value = '';
-    }
-  }
-
-  function handleAddPhotoSource(rawSource?: string) {
-    const candidate = (rawSource ?? photoInput).trim();
-    setPhotoError('');
-
-    if (!candidate) return;
-    if (!isSafeMediaSource(candidate)) {
+    const invalidFile = selectedFiles.find(
+      (file) =>
+        !['image/jpeg', 'image/png', 'image/webp', 'image/avif'].includes(
+          file.type
+        ) || file.size > 8 * 1024 * 1024
+    );
+    if (invalidFile) {
       const msg =
-        'Enter a valid Cloudinary Public ID (e.g. cld-sample-5) or HTTPS URL.';
+        invalidFile.size > 8 * 1024 * 1024
+          ? `"${invalidFile.name}" exceeds the 8 MB per-photo limit.`
+          : `"${invalidFile.name}" is not a supported image format. Use JPEG, PNG, WebP, or AVIF.`;
       setPhotoError(msg);
       toast(msg, 'error');
+      if (fileInputRef.current) fileInputRef.current.value = '';
       return;
     }
 
-    if (photos.length >= MAX_LISTING_PHOTOS) {
-      const msg = `Maximum ${MAX_LISTING_PHOTOS} photos allowed per listing.`;
-      setPhotoError(msg);
-      toast(msg, 'error');
-      return;
-    }
-    if (photos.some((p) => p.url === candidate)) {
-      const msg = 'This photo is already attached to your listing.';
-      setPhotoError(msg);
-      toast(msg, 'info');
-      return;
-    }
-
-    photoSeqRef.current += 1;
-    const uniqueId =
-      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
-        ? crypto.randomUUID()
-        : `photo-${Date.now().toString(36)}-${photoSeqRef.current}`;
-
-    setPhotos((prev) => {
-      if (prev.length >= MAX_LISTING_PHOTOS) return prev;
-      if (prev.some((p) => p.url === candidate)) return prev;
-      const nextItem: ListingMediaItem = {
-        id: uniqueId,
-        kind: 'photo',
-        url: candidate,
-        public_id: !candidate.startsWith('http') ? candidate : null,
-        caption: title.trim() || `Photo ${prev.length + 1}`,
+    const newPhotos = selectedFiles.map((file) => {
+      photoSeqRef.current += 1;
+      const url = URL.createObjectURL(file);
+      previewUrlsRef.current.add(url);
+      return {
+        id: `local-photo-${Date.now().toString(36)}-${photoSeqRef.current}`,
+        kind: 'photo' as const,
+        url,
+        caption: file.name.replace(/\.[^.]+$/, ''),
+        file,
       };
-      return [...prev, nextItem].slice(0, MAX_LISTING_PHOTOS);
     });
-    if (!rawSource) setPhotoInput('');
-    toast('Photo attached to listing', 'info');
+    setPhotos((prev) => [...prev, ...newPhotos].slice(0, MAX_LISTING_PHOTOS));
+    if (fileInputRef.current) fileInputRef.current.value = '';
   }
 
   function handleSetCoverPhoto(idx: number) {
@@ -366,7 +307,14 @@ export function ListingForm({ listingId }: { listingId?: string }) {
   }
 
   function handleRemovePhoto(idx: number) {
-    setPhotos((prev) => prev.filter((_, i) => i !== idx));
+    setPhotos((prev) => {
+      const removed = prev[idx];
+      if (removed?.file) {
+        URL.revokeObjectURL(removed.url);
+        previewUrlsRef.current.delete(removed.url);
+      }
+      return prev.filter((_, i) => i !== idx);
+    });
     setPhotoError('');
   }
 
@@ -433,6 +381,51 @@ export function ListingForm({ listingId }: { listingId?: string }) {
     try {
       const isSale = kind === 'equipment_sale';
       const cappedPhotos = photos.slice(0, MAX_LISTING_PHOTOS);
+      let savedPhotos = cappedPhotos;
+      const localPhotos = cappedPhotos.filter(
+        (photo): photo is ListingPhotoDraft & { file: File } =>
+          Boolean(photo.file)
+      );
+
+      if (localPhotos.length > 0) {
+        setUploadingPhotos(true);
+        const formData = new FormData();
+        formData.append(
+          'existingCount',
+          String(cappedPhotos.length - localPhotos.length)
+        );
+        localPhotos.forEach((photo) => {
+          formData.append('files', photo.file);
+        });
+
+        const uploadResponse = await fetch('/api/cloudinary/upload', {
+          method: 'POST',
+          body: formData,
+        });
+        const uploadData = await uploadResponse.json();
+        if (!uploadResponse.ok) {
+          throw new Error(uploadData.detail || 'Photo upload failed.');
+        }
+
+        const uploadedItems: ListingMediaItem[] = uploadData.uploaded || [];
+        if (uploadedItems.length !== localPhotos.length) {
+          throw new Error('Some photos could not be uploaded. Please try again.');
+        }
+
+        let uploadedIndex = 0;
+        savedPhotos = cappedPhotos.map((photo) => {
+          if (!photo.file) return photo;
+          URL.revokeObjectURL(photo.url);
+          previewUrlsRef.current.delete(photo.url);
+          return uploadedItems[uploadedIndex++];
+        });
+        setPhotos(savedPhotos);
+        setUploadingPhotos(false);
+      }
+
+      const mediaPhotos: ListingMediaItem[] = savedPhotos.map(
+        ({ file, ...photo }) => photo
+      );
       const payload = {
         kind,
         category,
@@ -446,8 +439,8 @@ export function ListingForm({ listingId }: { listingId?: string }) {
         active,
         verified,
         specs,
-        cover_url: cappedPhotos[0]?.url || null,
-        media: cappedPhotos,
+        cover_url: mediaPhotos[0]?.url || null,
+        media: mediaPhotos,
         owner_id: currentUser.id,
         owner_slug: currentUser.slug,
         owner_name: currentUser.studioName,
@@ -484,6 +477,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
       toast(msg, 'error');
       stopLoader();
     } finally {
+      setUploadingPhotos(false);
       setSaving(false);
     }
   }
@@ -582,11 +576,11 @@ export function ListingForm({ listingId }: { listingId?: string }) {
               <div>
                 <h2 className="text-sm font-bold text-white flex items-center gap-2">
                   <ImagePlus className="h-4 w-4 text-amber-400" />
-                  Listing Photos (Cloudinary · Max {MAX_LISTING_PHOTOS} Photos)
+                  Listing Photos (Max {MAX_LISTING_PHOTOS} Photos)
                 </h2>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Upload up to {MAX_LISTING_PHOTOS} photos. The first photo is
-                  shown as the cover on Explore.
+                  Preview your photos here. They upload to Cloudinary when you
+                  publish or save the listing; the first photo is the cover.
                 </p>
               </div>
               <span
@@ -600,20 +594,6 @@ export function ListingForm({ listingId }: { listingId?: string }) {
               </span>
             </div>
 
-            {!cloudinaryStatus.configured && (
-              <div className="flex items-start gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-xs text-amber-200">
-                <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
-                <span>
-                  Direct file uploads require{' '}
-                  <code className="font-mono text-amber-300">CLOUDINARY_URL</code>{' '}
-                  set in <strong>Settings → Secrets</strong> (cloud{' '}
-                  <code className="font-mono">{cloudinaryStatus.cloudName}</code>
-                  ). You can also attach any Cloudinary Public ID or HTTPS photo
-                  URL below.
-                </span>
-              </div>
-            )}
-
             {/* File Upload Trigger */}
             <div className="flex flex-wrap items-center gap-3">
               <input
@@ -622,74 +602,21 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                 type="file"
                 multiple
                 accept="image/jpeg,image/png,image/webp,image/avif"
-                disabled={uploadingPhotos || remainingSlots <= 0}
+                disabled={uploadingPhotos || saving || remainingSlots <= 0}
                 onChange={(e) => handleFileUpload(e.target.files)}
                 className="sr-only"
               />
               <Button
                 type="button"
                 variant="secondary"
-                disabled={uploadingPhotos || remainingSlots <= 0}
+                disabled={uploadingPhotos || saving || remainingSlots <= 0}
                 onClick={() => fileInputRef.current?.click()}
               >
-                {uploadingPhotos ? (
-                  <Loader2 className="h-4 w-4 animate-spin text-amber-400" />
-                ) : (
-                  <ImagePlus className="h-4 w-4" />
-                )}
-                {uploadingPhotos
-                  ? 'Uploading to Cloudinary…'
-                  : remainingSlots <= 0
-                    ? `Limit Reached (${MAX_LISTING_PHOTOS}/${MAX_LISTING_PHOTOS})`
-                    : `Upload Photos (${remainingSlots} left)`}
+                <ImagePlus className="h-4 w-4" />
+                {remainingSlots <= 0
+                  ? `Limit Reached (${MAX_LISTING_PHOTOS}/${MAX_LISTING_PHOTOS})`
+                  : `Choose Photos (${remainingSlots} left)`}
               </Button>
-
-              <div className="flex flex-1 min-w-[220px] gap-2">
-                <Input
-                  aria-label="Cloudinary Public ID or HTTPS image URL"
-                  placeholder="Paste Cloudinary public ID (e.g. cld-sample-5) or HTTPS URL"
-                  disabled={remainingSlots <= 0}
-                  value={photoInput}
-                  onChange={(e) => {
-                    setPhotoInput(e.target.value);
-                    setPhotoError('');
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      handleAddPhotoSource();
-                    }
-                  }}
-                />
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={remainingSlots <= 0 || !photoInput.trim()}
-                  onClick={() => handleAddPhotoSource()}
-                >
-                  <Plus className="h-4 w-4" />
-                  Add
-                </Button>
-              </div>
-            </div>
-
-            {/* Quick Cloudinary Sample Attach Bar */}
-            <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-              <span className="text-slate-400 mr-1">Quick Cloudinary samples:</span>
-              {CLOUDINARY_SAMPLE_IDS.map((sample) => {
-                const alreadyAdded = photos.some((p) => p.url === sample.id);
-                return (
-                  <button
-                    key={sample.id}
-                    type="button"
-                    disabled={remainingSlots <= 0 || alreadyAdded}
-                    onClick={() => handleAddPhotoSource(sample.id)}
-                    className="rounded border border-[#242E3D] bg-[#0D1118] px-2 py-1 text-slate-300 hover:border-amber-500/50 hover:text-amber-300 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer transition-colors"
-                  >
-                    + {sample.label}
-                  </button>
-                );
-              })}
             </div>
 
             {photoError && (
@@ -716,7 +643,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                         width={400}
                         height={300}
                         loading="eager"
-                        cloudNameOverride={cloudinaryStatus.cloudName}
+                        cloudNameOverride={cloudinaryCloudName}
                         className="h-full w-full object-cover"
                       />
                     </div>
@@ -1103,6 +1030,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
             <Button
               type="button"
               variant="ghost"
+              disabled={saving}
               onClick={() => router.back()}
             >
               Cancel
