@@ -111,7 +111,7 @@ export function ListingCoverVisual({
 
   if (activeCover && !imgError) {
     return (
-      <div className={`relative aspect-[4/3] w-full overflow-hidden bg-[#0D1118] ${className}`}>
+      <div className={`relative aspect-[4/3] w-full overflow-hidden bg-gradient-to-br from-[#161C26] to-[#0D1118] ${className}`}>
         <CloudinaryPhoto
           src={activeCover}
           alt={listing.title}
@@ -201,7 +201,7 @@ export function ListingCard({ listing }: { listing: ListingRecord }) {
             {listing.kind === 'equipment_sale' && (
               <>
                 <span aria-hidden="true">·</span>
-                <span className="font-medium text-emerald-400">COD</span>
+                <span className="font-medium text-emerald-400">Self-Pickup</span>
               </>
             )}
             {listing.condition && (
@@ -227,7 +227,7 @@ export function ListingCard({ listing }: { listing: ListingRecord }) {
                 {listing.price_paise !== null && (
                   <span className="font-sans text-xs font-normal text-slate-400">
                     {listing.kind === 'equipment_sale'
-                      ? '· Cash on Delivery'
+                      ? '· Self-Pickup'
                       : PRICE_UNIT_LABELS[listing.price_unit]}
                   </span>
                 )}

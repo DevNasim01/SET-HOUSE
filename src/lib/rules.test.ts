@@ -8,6 +8,10 @@ import {
   expandDateRange,
   calculateBookingQuoteBreakdown,
   validateListingInput,
+  validateGSTIN,
+  normalizeGSTIN,
+  isProviderProfileVerified,
+  validateProviderProfileInput,
   applyBookingAction,
   filterAndSortListings,
   createListingRecordFromInput,
@@ -72,11 +76,51 @@ test('isDateAvailableForListing respects availability_mode, available_until, blo
   assert.equal(isDateAvailableForListing('2027-01-01', untilListing), false);
 });
 
-test('calculateBookingQuoteBreakdown computes 3% platform fee and net earnings', () => {
+test('calculateBookingQuoteBreakdown computes 4% total fee (2% hirer/buyer + 2% provider) with free membership', () => {
   const res = calculateBookingQuoteBreakdown(1000000); // ₹10,000
   assert.equal(res.quote_paise, 1000000);
-  assert.equal(res.fee_paise, 30000); // ₹300
-  assert.equal(res.provider_net_paise, 970000); // ₹9,700
+  assert.equal(res.hirer_fee_paise, 20000); // ₹200 (2% buyer/hirer)
+  assert.equal(res.provider_fee_paise, 20000); // ₹200 (2% provider)
+  assert.equal(res.fee_paise, 40000); // ₹400 total (4%)
+  assert.equal(res.total_payable_paise, 1020000); // ₹10,200
+  assert.equal(res.provider_net_paise, 980000); // ₹9,800
+});
+
+test('validateGSTIN validates mandatory 15-character Indian GSTIN format', () => {
+  assert.equal(validateGSTIN('').valid, false);
+  assert.equal(validateGSTIN('INVALID123').valid, false);
+  assert.equal(normalizeGSTIN(' 27aapfu0939f1zv '), '27AAPFU0939F1ZV');
+  const ok = validateGSTIN('27aapfu0939f1zv');
+  assert.equal(ok.valid, true);
+  assert.equal(ok.value, '27AAPFU0939F1ZV');
+});
+
+test('provider registration verification requires bio, pickup address, photos, and walkthrough video', () => {
+  const incomplete = validateProviderProfileInput({
+    studio_name: 'KinoGrip',
+    city: 'Mumbai',
+    pickup_address: 'Andheri West, Mumbai',
+    about_bio: 'Too short',
+    verification_photos: [{ id: 'p1', kind: 'photo', url: 'cld-sample-5' }],
+    verification_video: null,
+  });
+  assert.equal(incomplete.valid, false);
+
+  const completeInput = {
+    studio_name: 'KinoGrip Studios',
+    city: 'Mumbai',
+    pickup_address: 'Plot 18, Andheri West, Mumbai 400053',
+    about_bio:
+      'Cinema camera & lighting rental house operating since 2018 with verified ARRI and Sony inventory.',
+    verification_photos: [{ id: 'p1', kind: 'photo' as const, url: 'cld-sample-5' }],
+    verification_video: {
+      id: 'v1',
+      kind: 'video' as const,
+      url: 'https://res.cloudinary.com/eue7ssql/video/upload/v1/sethouse/verification-videos/studio-tour.mp4',
+    },
+  };
+  assert.equal(validateProviderProfileInput(completeInput).valid, true);
+  assert.equal(isProviderProfileVerified(completeInput), true);
 });
 
 test('validateListingInput enforces required fields and availability window rules', () => {
@@ -114,7 +158,7 @@ test('validateListingInput enforces required fields and availability window rule
       kind: 'equipment_sale',
       category: 'lenses',
       title: 'Cooke SP3 5-Lens Kit',
-      description: 'Mint condition in hard flight case for Cash on Delivery.',
+      description: 'Mint condition in hard flight case for Self-Pickup.',
       city: 'Mumbai',
       price_rupees: 1450000,
       price_unit: 'item',
@@ -229,9 +273,12 @@ function buildSampleBooking(overrides: Partial<BookingRecord> = {}): BookingReco
   return {
     id: 'bk-test',
     order_type: 'rental',
-    payment_method: 'cash_on_delivery',
-    fulfillment_mode: 'delivery',
-    shipping_address: 'Stage 4 Madh Island, Mumbai',
+    payment_method: 'platform_online',
+    payment_channel: 'upi',
+    payment_ref: 'SH-PAY-TEST01',
+    fulfillment_mode: 'pickup',
+    pickup_location: 'Plot 18, Andheri West, Mumbai',
+    shipping_address: null,
     dispatch_note: null,
     listing_id: 'lst-1',
     listing_title: 'Sony FX6 Kit',
@@ -241,15 +288,20 @@ function buildSampleBooking(overrides: Partial<BookingRecord> = {}): BookingReco
     owner_slug: 'kinogrip-studios',
     customer_name: 'Aarav Mehta',
     provider_name: 'KinoGrip Studios',
+    buyer_gstin: '27AAPFU0939F1ZV',
+    provider_gstin: '27AABCU9603R1ZM',
     start_date: '2026-12-10',
     end_date: '2026-12-11',
     days_count: 2,
     brief: '2-day ad shoot',
     status: 'requested',
     quote_paise: 1500000,
-    fee_paise: 45000,
-    provider_net_paise: 1455000,
-    payment_status: 'cod_pending',
+    hirer_fee_paise: 30000,
+    provider_fee_paise: 30000,
+    fee_paise: 60000,
+    total_payable_paise: 1530000,
+    provider_net_paise: 1470000,
+    payment_status: 'paid_escrow',
     checklist: [],
     events: [],
     review: null,
@@ -258,7 +310,7 @@ function buildSampleBooking(overrides: Partial<BookingRecord> = {}): BookingReco
   };
 }
 
-test('5-stage rental booking lifecycle transitions from Request -> Accept & Confirm -> Delivered -> In Progress -> Completion', () => {
+test('5-stage rental booking lifecycle transitions from Request -> Accept & Confirm -> Picked Up -> In Progress -> Completion', () => {
   const initial = buildSampleBooking();
   assert.equal(isBookingLockingDates(initial), false);
 
@@ -270,17 +322,19 @@ test('5-stage rental booking lifecycle transitions from Request -> Accept & Conf
   });
   assert.equal(step1.status, 'accepted_confirmed');
   assert.equal(step1.quote_paise, 1500000);
+  assert.equal(step1.fee_paise, 60000);
+  assert.equal(step1.provider_net_paise, 1470000);
   assert.equal(isBookingLockingDates(step1), true);
 
-  // 2. Provider updates to Delivered
+  // 2. Provider updates to Picked Up (Handed Over)
   const step2 = applyBookingAction(step1, 'deliver', {
     actorRole: 'provider',
-    dispatchNote: 'Handed over with 3 batteries',
+    dispatchNote: 'Picked up at Andheri studio with 3 batteries',
   });
   assert.equal(step2.status, 'delivered');
-  assert.equal(step2.payment_status, 'cod_collected');
-  assert.equal(step2.dispatch_note, 'Handed over with 3 batteries');
-  assert.equal(BOOKING_STATUS_LABELS[step2.status], 'Delivered');
+  assert.equal(step2.payment_status, 'paid_escrow');
+  assert.equal(step2.dispatch_note, 'Picked up at Andheri studio with 3 batteries');
+  assert.equal(BOOKING_STATUS_LABELS[step2.status], 'Picked Up');
 
   // 3. Provider updates to In Progress (date running)
   const step3 = applyBookingAction(step2, 'start_in_progress', {
@@ -289,19 +343,20 @@ test('5-stage rental booking lifecycle transitions from Request -> Accept & Conf
   });
   assert.equal(step3.status, 'in_progress');
 
-  // 4. Completion (after date ended)
+  // 4. Completion (after date ended) releases escrow payout
   const step4 = applyBookingAction(step3, 'complete', {
     actorRole: 'provider',
-    note: 'Shoot wrapped and gear returned',
+    note: 'Shoot wrapped and gear returned at hub',
   });
   assert.equal(step4.status, 'completed');
+  assert.equal(step4.payment_status, 'released_to_provider');
   assert.equal(step4.events.length, 4);
 });
 
-test('2-stage equipment purchase COD lifecycle uses Book Request -> Delivered only and never locks calendar dates', () => {
+test('2-stage equipment purchase self-pickup lifecycle uses Book Request -> Picked Up & Settled only and never locks calendar dates', () => {
   assert.deepEqual(getStagesForOrderType('purchase'), ['requested', 'delivered']);
   assert.equal(getStatusLabel('requested', 'purchase'), 'Book Request');
-  assert.equal(getStatusLabel('delivered', 'purchase'), 'Delivered');
+  assert.equal(getStatusLabel('delivered', 'purchase'), 'Picked Up & Settled');
 
   const purchaseOrder = buildSampleBooking({
     id: 'po-test',
@@ -310,7 +365,7 @@ test('2-stage equipment purchase COD lifecycle uses Book Request -> Delivered on
     start_date: '',
     end_date: '',
     days_count: 1,
-    shipping_address: 'Studio 12, Andheri West, Mumbai',
+    pickup_location: 'Studio 12, Andheri West, Mumbai',
   });
 
   // accept_confirm is invalid for purchases
@@ -321,38 +376,38 @@ test('2-stage equipment purchase COD lifecycle uses Book Request -> Delivered on
     })
   );
 
-  const delivered = applyBookingAction(purchaseOrder, 'deliver', {
+  const pickedUp = applyBookingAction(purchaseOrder, 'deliver', {
     actorRole: 'provider',
-    dispatchNote: 'Delivered & COD settled',
+    dispatchNote: 'Buyer inspected lenses & picked up at hub',
   });
-  assert.equal(delivered.status, 'delivered');
-  assert.equal(delivered.payment_status, 'cod_collected');
-  assert.equal(isBookingLockingDates(delivered), false);
+  assert.equal(pickedUp.status, 'delivered');
+  assert.equal(pickedUp.payment_status, 'released_to_provider');
+  assert.equal(isBookingLockingDates(pickedUp), false);
 });
 
 test('reconcileBookingLifecycleByDate auto-progresses during shoot dates and auto-completes after end_date', () => {
-  const deliveredRental = buildSampleBooking({
+  const pickedUpRental = buildSampleBooking({
     status: 'delivered',
     start_date: '2027-01-10',
     end_date: '2027-01-12',
     days_count: 3,
   });
 
-  // Before shoot dates: stays delivered
-  const before = reconcileBookingLifecycleByDate(deliveredRental, '2027-01-09');
+  // Before shoot dates: stays delivered (Picked Up)
+  const before = reconcileBookingLifecycleByDate(pickedUpRental, '2027-01-09');
   assert.equal(before.changed, false);
   assert.equal(before.updated.status, 'delivered');
 
   // During shoot dates: auto-transitions to in_progress
-  const during = reconcileBookingLifecycleByDate(deliveredRental, '2027-01-10');
+  const during = reconcileBookingLifecycleByDate(pickedUpRental, '2027-01-10');
   assert.equal(during.changed, true);
   assert.equal(during.updated.status, 'in_progress');
 
-  // After end_date: auto-transitions to completed with COD collected
+  // After end_date: auto-transitions to completed with payout released
   const after = reconcileBookingLifecycleByDate(during.updated, '2027-01-13');
   assert.equal(after.changed, true);
   assert.equal(after.updated.status, 'completed');
-  assert.equal(after.updated.payment_status, 'cod_collected');
+  assert.equal(after.updated.payment_status, 'released_to_provider');
 
   // Purchases are never altered by schedule reconciliation
   const purchaseOrder = buildSampleBooking({

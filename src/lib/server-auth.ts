@@ -46,8 +46,11 @@ export async function getResolvedServerActor(): Promise<ResolvedServerActor> {
       name: fullName,
       studioName: fullName,
       city: 'Mumbai',
+      pickupAddress: '',
       email,
       bio: 'Verified SetHouse member.',
+      gstNumber: null,
+      verificationStatus: 'incomplete',
     },
   };
 }

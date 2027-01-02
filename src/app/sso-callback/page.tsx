@@ -20,7 +20,7 @@ function ClerkSSOCallbackHandler() {
       <div className="space-y-1">
         <h1 className="text-lg font-bold text-white">Completing sign-in…</h1>
         <p className="text-xs text-slate-400">
-          Verifying your account and redirecting you to SetHouse.
+          Verifying your SetHouse account and opening My Account.
         </p>
       </div>
       <HandleSSOCallback

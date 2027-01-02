@@ -90,14 +90,16 @@ export function isCloudinaryServerConfigured(): boolean {
   return getServerCloudinaryConfig() !== null;
 }
 
-export async function uploadImageBufferToCloudinary(
+export async function uploadMediaBufferToCloudinary(
   buffer: Buffer,
-  filename: string
+  filename: string,
+  kind: 'photo' | 'video' = 'photo',
+  folderOverride?: string
 ): Promise<{
   public_id: string;
   secure_url: string;
-  width: number;
-  height: number;
+  width?: number;
+  height?: number;
 }> {
   const cfg = getServerCloudinaryConfig();
   if (!cfg) {
@@ -113,24 +115,29 @@ export async function uploadImageBufferToCloudinary(
     secure: true,
   });
 
-  const baseName = filename
-    .replace(/\.[^.]+$/, '')
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '-')
-    .slice(0, 40) || 'listing-photo';
+  const baseName =
+    filename
+      .replace(/\.[^.]+$/, '')
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '-')
+      .slice(0, 40) || (kind === 'video' ? 'verification-video' : 'listing-photo');
+
+  const folder =
+    folderOverride ||
+    (kind === 'video' ? 'sethouse/verification-videos' : 'sethouse/listings');
 
   return new Promise((resolve, reject) => {
     const stream = cloudinary.uploader.upload_stream(
       {
-        folder: 'sethouse/listings',
+        folder,
         public_id: `${baseName}-${Date.now().toString(36)}`,
-        resource_type: 'image',
+        resource_type: kind === 'video' ? 'video' : 'image',
         overwrite: false,
       },
       (error, result) => {
         if (error || !result) {
           reject(
-            new Error(error?.message || 'Cloudinary image upload failed.')
+            new Error(error?.message || `Cloudinary ${kind} upload failed.`)
           );
           return;
         }
@@ -147,8 +154,27 @@ export async function uploadImageBufferToCloudinary(
   });
 }
 
+export async function uploadImageBufferToCloudinary(
+  buffer: Buffer,
+  filename: string
+): Promise<{
+  public_id: string;
+  secure_url: string;
+  width: number;
+  height: number;
+}> {
+  const res = await uploadMediaBufferToCloudinary(buffer, filename, 'photo');
+  return {
+    public_id: res.public_id,
+    secure_url: res.secure_url,
+    width: res.width || 0,
+    height: res.height || 0,
+  };
+}
+
 export async function deleteCloudinaryImages(
-  publicIds: string[]
+  publicIds: string[],
+  resourceType: 'image' | 'video' = 'image'
 ): Promise<{ deleted: string[]; failed: string[]; skipped: boolean }> {
   const uniqueIds = Array.from(
     new Set(
@@ -177,7 +203,7 @@ export async function deleteCloudinaryImages(
   const results = await Promise.allSettled(
     uniqueIds.map(async (publicId) => {
       const res = await cloudinary.uploader.destroy(publicId, {
-        resource_type: 'image',
+        resource_type: resourceType,
         invalidate: true,
       });
       const status = res?.result;

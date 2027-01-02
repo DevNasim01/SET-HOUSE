@@ -10,9 +10,9 @@ import {
   ExternalLink,
   Settings,
   CheckCircle2,
-  Banknote,
-  Truck,
+  CreditCard,
   MapPin,
+  FileCheck2,
 } from 'lucide-react';
 import {
   BookingRecord,
@@ -217,6 +217,13 @@ export default function BookingDetailPage() {
     ? booking.status === 'delivered'
     : booking.status === 'completed';
 
+  const pickupLocation =
+    booking.pickup_location || booking.shipping_address || booking.listing_city;
+  const totalPaidPaise = booking.total_payable_paise ?? booking.quote_paise;
+  const paymentChannelLabel = booking.payment_channel
+    ? booking.payment_channel.toUpperCase()
+    : 'ONLINE';
+
   return (
     <div className="space-y-6">
       <div>
@@ -225,7 +232,7 @@ export default function BookingDetailPage() {
           className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-white transition-colors"
         >
           <ArrowLeft className="h-3.5 w-3.5" />
-          Back to My Bookings & Orders
+          Back to My Bookings &amp; Orders
         </Link>
 
         <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
@@ -238,7 +245,9 @@ export default function BookingDetailPage() {
               </span>
               <span aria-hidden="true">·</span>
               <span className="font-medium text-emerald-400">
-                {isPurchase ? 'Equipment Purchase · COD' : 'Rental Booking · COD'}
+                {isPurchase
+                  ? 'Equipment Purchase · Self-Pickup'
+                  : 'Rental Booking · Self-Pickup'}
               </span>
               <span aria-hidden="true">·</span>
               <span>{booking.listing_city}</span>
@@ -252,7 +261,7 @@ export default function BookingDetailPage() {
           <div className="flex flex-wrap items-center gap-2">
             {isPurchase && booking.status === 'delivered' ? (
               <span className="rounded-lg border border-emerald-500/30 bg-emerald-500/15 px-3 py-1.5 text-xs font-semibold text-emerald-300">
-                Sold & Closed from Marketplace
+                Picked Up &amp; Closed from Marketplace
               </span>
             ) : (
               <Link href={`/listing/${booking.listing_id}`}>
@@ -287,7 +296,7 @@ export default function BookingDetailPage() {
         </p>
       </div>
 
-      {/* Stage Progress Tracker (2-Step for Purchase, 5-Step for Rental) */}
+      {/* Stage Progress Tracker */}
       {booking.status !== 'cancelled' && (
         <Card className="p-5">
           <ol
@@ -323,47 +332,71 @@ export default function BookingDetailPage() {
         </Card>
       )}
 
-      <div className="grid gap-8 lg:grid-cols-[1fr_360px]">
-        {/* Left Column: Shipping/Handover, Brief, Checklist, Timeline, and Review */}
+      <div className="grid gap-8 lg:grid-cols-[1fr_380px]">
+        {/* Left Column: Self-Pickup, Escrow Details, Brief, Checklist, Timeline, and Review */}
         <div className="space-y-6">
-          {/* Shipping / Fulfillment & Dispatch Card */}
           <Card className="p-6 space-y-3">
             <h2 className="text-sm font-bold text-white flex items-center gap-2">
-              {booking.fulfillment_mode === 'pickup' ? (
-                <MapPin className="h-4 w-4 text-amber-400" />
-              ) : (
-                <Truck className="h-4 w-4 text-amber-400" />
-              )}
-              Shipping, Handover & Payment Details
+              <MapPin className="h-4 w-4 text-amber-400" />
+              Self-Pickup Location &amp; Platform Payment
             </h2>
             <div className="grid gap-3 sm:grid-cols-2 text-xs">
               <div className="rounded-lg border border-[#1E2633] bg-[#0A0D12] p-3.5 space-y-1">
                 <div className="text-slate-400">
-                  {booking.fulfillment_mode === 'pickup'
-                    ? 'Handover Mode'
-                    : 'Delivery Address'}
+                  Self-Pickup at Provider Location
                 </div>
                 <div className="font-medium text-slate-200">
-                  {booking.fulfillment_mode === 'pickup'
-                    ? `Studio Pickup (${booking.listing_city})`
-                    : booking.shipping_address || booking.listing_city}
+                  {pickupLocation}
                 </div>
               </div>
               <div className="rounded-lg border border-[#1E2633] bg-[#0A0D12] p-3.5 space-y-1">
-                <div className="text-slate-400">Payment Method</div>
-                <div className="font-medium text-emerald-400 flex items-center gap-1.5">
-                  <Banknote className="h-3.5 w-3.5" />
-                  Cash on Delivery (
-                  {booking.payment_status === 'cod_collected'
-                    ? 'Settled on Delivery'
-                    : 'Pay on Delivery'}
-                  )
+                <div className="text-slate-400">
+                  SetHouse Platform Payment ({paymentChannelLabel})
                 </div>
+                <div className="font-medium text-emerald-400 flex items-center gap-1.5">
+                  <CreditCard className="h-3.5 w-3.5" />
+                  {booking.payment_status === 'released_to_provider'
+                    ? 'Released to Provider'
+                    : 'Held Safely in Escrow'}
+                </div>
+                {booking.payment_ref && (
+                  <div className="font-mono text-[11px] text-slate-500">
+                    Ref: {booking.payment_ref}
+                  </div>
+                )}
               </div>
             </div>
+
+            {(booking.buyer_gstin || booking.provider_gstin) && (
+              <div className="grid gap-3 sm:grid-cols-2 text-xs pt-1">
+                {booking.buyer_gstin && (
+                  <div className="rounded-lg border border-[#1E2633] bg-[#0A0D12] px-3.5 py-2.5 flex items-center justify-between">
+                    <span className="text-slate-400 inline-flex items-center gap-1.5">
+                      <FileCheck2 className="h-3.5 w-3.5 text-emerald-400" />
+                      Buyer GSTIN
+                    </span>
+                    <span className="font-mono font-bold text-slate-200">
+                      {booking.buyer_gstin}
+                    </span>
+                  </div>
+                )}
+                {booking.provider_gstin && (
+                  <div className="rounded-lg border border-[#1E2633] bg-[#0A0D12] px-3.5 py-2.5 flex items-center justify-between">
+                    <span className="text-slate-400 inline-flex items-center gap-1.5">
+                      <FileCheck2 className="h-3.5 w-3.5 text-emerald-400" />
+                      Provider GSTIN
+                    </span>
+                    <span className="font-mono font-bold text-slate-200">
+                      {booking.provider_gstin}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
+
             {booking.dispatch_note && (
               <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3.5 py-2.5 text-xs text-sky-200">
-                <strong>Provider Dispatch Note:</strong> {booking.dispatch_note}
+                <strong>Provider Pickup Note:</strong> {booking.dispatch_note}
               </div>
             )}
           </Card>
@@ -371,15 +404,14 @@ export default function BookingDetailPage() {
           <Card className="p-6 space-y-2">
             <h2 className="text-sm font-bold text-white">
               {isPurchase
-                ? 'Buyer Notes & Inspection Instructions'
-                : 'Project Brief & Call Sheet Notes'}
+                ? 'Buyer Pickup Slot & Inspection Notes'
+                : 'Project Brief & Pickup Notes'}
             </h2>
             <p className="whitespace-pre-line text-sm leading-relaxed text-slate-300">
               {booking.brief}
             </p>
           </Card>
 
-          {/* Service / Inspection Checklist */}
           {booking.checklist &&
             booking.checklist.length > 0 &&
             booking.status !== 'cancelled' && (
@@ -387,8 +419,8 @@ export default function BookingDetailPage() {
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-bold text-white">
                     {isPurchase
-                      ? 'Pre-Dispatch & COD Handover Checklist'
-                      : 'Production & Handover Checklist'}
+                      ? 'Self-Pickup & Escrow Handover Checklist'
+                      : 'Production & Pickup Checklist'}
                   </h2>
                   <span className="text-xs text-slate-400 tabular-nums">
                     {booking.checklist.filter((c) => c.done).length}/
@@ -431,7 +463,6 @@ export default function BookingDetailPage() {
               </Card>
             )}
 
-          {/* Chronological Timeline */}
           <Card className="p-6 space-y-4">
             <h2 className="text-sm font-bold text-white">
               {isPurchase ? 'Purchase Order Timeline' : 'Booking Timeline'}
@@ -461,7 +492,6 @@ export default function BookingDetailPage() {
             </ol>
           </Card>
 
-          {/* Post-Completion / Post-Delivery Rating & Review */}
           {isFinished && (
             <Card className="p-6 space-y-4">
               {booking.review ? (
@@ -486,7 +516,7 @@ export default function BookingDetailPage() {
                 <form onSubmit={handleReviewSubmit} className="space-y-4">
                   <h2 className="text-sm font-bold text-white">
                     {isPurchase
-                      ? 'Rate this Delivered Equipment Purchase'
+                      ? 'Rate this Equipment Purchase'
                       : 'Rate this Completed Shoot Booking'}
                   </h2>
                   <div
@@ -516,7 +546,7 @@ export default function BookingDetailPage() {
                   </div>
                   <Textarea
                     rows={3}
-                    placeholder="How was the equipment condition, packaging, or delivery punctuality?"
+                    placeholder="How was the equipment condition, studio pickup experience, and verification match?"
                     value={reviewComment}
                     onChange={(e) => setReviewComment(e.target.value)}
                   />
@@ -533,12 +563,17 @@ export default function BookingDetailPage() {
           )}
         </div>
 
-        {/* Right Column: Summary & Status Actions */}
+        {/* Right Column: Marketplace Fee Receipt & Status Actions */}
         <aside className="space-y-4 lg:sticky lg:top-24 lg:self-start">
           <Card className="p-6 space-y-4">
-            <h2 className="text-sm font-bold text-white">
-              {isPurchase ? 'Purchase Summary' : 'Booking Summary'}
-            </h2>
+            <div className="flex items-center justify-between">
+              <h2 className="text-sm font-bold text-white">
+                {isPurchase ? 'Purchase Receipt' : 'Booking Receipt'}
+              </h2>
+              <span className="font-mono text-[11px] text-slate-400">
+                Membership ₹0
+              </span>
+            </div>
 
             <dl className="space-y-2 text-xs font-mono tabular-nums">
               <div className="flex items-center justify-between">
@@ -548,42 +583,77 @@ export default function BookingDetailPage() {
                 </dd>
               </div>
 
-              <div className="flex items-center justify-between">
-                <dt className="font-sans text-slate-400">
-                  {isPurchase ? 'COD Payable' : 'Estimated COD Total'}
-                </dt>
-                <dd className="text-sm font-bold text-white">
+              <div className="flex items-center justify-between border-t border-[#1E2633] pt-2">
+                <dt className="font-sans text-slate-400">Base Quote</dt>
+                <dd className="text-slate-200">
                   {formatINR(booking.quote_paise)}
                 </dd>
               </div>
 
-              <div className="flex items-center justify-between">
+              {booking.hirer_fee_paise !== undefined &&
+                booking.hirer_fee_paise !== null && (
+                  <div className="flex items-center justify-between">
+                    <dt className="font-sans text-slate-400">
+                      Buyer / Hirer Fee (2%)
+                    </dt>
+                    <dd className="text-slate-300">
+                      +{formatINR(booking.hirer_fee_paise)}
+                    </dd>
+                  </div>
+                )}
+
+              <div className="flex items-center justify-between border-t border-[#1E2633] pt-2">
+                <dt className="font-sans text-slate-300 font-semibold">
+                  Total Paid Online
+                </dt>
+                <dd className="text-sm font-bold text-emerald-400">
+                  {formatINR(totalPaidPaise)}
+                </dd>
+              </div>
+
+              {booking.provider_fee_paise !== undefined &&
+                booking.provider_fee_paise !== null && (
+                  <div className="flex items-center justify-between pt-1 text-slate-400">
+                    <dt className="font-sans">Provider Fee (2%)</dt>
+                    <dd>-{formatINR(booking.provider_fee_paise)}</dd>
+                  </div>
+                )}
+
+              {booking.provider_net_paise !== null && (
+                <div className="flex items-center justify-between text-slate-300">
+                  <dt className="font-sans">Provider Net Payout</dt>
+                  <dd className="font-bold text-white">
+                    {formatINR(booking.provider_net_paise)}
+                  </dd>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between border-t border-[#1E2633] pt-2">
                 <dt className="font-sans text-slate-400">
-                  {isPurchase ? 'Order Type' : 'Shoot Duration'}
+                  {isPurchase ? 'Fulfillment' : 'Shoot Duration'}
                 </dt>
                 <dd className="text-slate-200">
                   {isPurchase
-                    ? 'Direct Sale (No calendar)'
+                    ? 'Self-Pickup (No calendar)'
                     : `${booking.days_count} ${
                         booking.days_count === 1 ? 'day' : 'days'
-                      }`}
+                      } · Self-Pickup`}
                 </dd>
               </div>
             </dl>
           </Card>
 
           <Card className="p-6 space-y-4 border-amber-500/30">
-            <h2 className="text-sm font-bold text-white">Status & Actions</h2>
+            <h2 className="text-sm font-bold text-white">Status &amp; Actions</h2>
 
             {isPurchase ? (
               <>
                 {booking.status === 'requested' && (
                   <div className="space-y-3 text-xs text-slate-300">
                     <p className="leading-relaxed">
-                      Your <strong>Book Request (COD)</strong> has been sent.
-                      The seller will inspect and dispatch the gear, then mark
-                      it <strong>Delivered</strong> upon Cash on Delivery
-                      handover.
+                      Payment is held safely in SetHouse escrow. Visit the
+                      seller&apos;s bay at <strong>{pickupLocation}</strong> to
+                      inspect serial numbers and complete self-pickup.
                     </p>
                     <Link href={ownerListingHref} className="block">
                       <Button
@@ -592,7 +662,7 @@ export default function BookingDetailPage() {
                         className="w-full"
                       >
                         <Settings className="h-3.5 w-3.5" />
-                        Open Seller Listing Page to Deliver
+                        Open Seller Bay Page to Mark Picked Up
                       </Button>
                     </Link>
                     <Button
@@ -611,8 +681,8 @@ export default function BookingDetailPage() {
 
                 {booking.status === 'delivered' && (
                   <p className="text-xs text-emerald-400 font-medium leading-relaxed">
-                    ✓ Delivered & Cash on Delivery settled. The marketplace
-                    listing has been automatically removed.
+                    ✓ Picked Up &amp; SetHouse escrow released to seller. The
+                    marketplace listing has been automatically removed.
                   </p>
                 )}
 
@@ -627,9 +697,9 @@ export default function BookingDetailPage() {
                 {booking.status === 'requested' && (
                   <div className="space-y-3 text-xs text-slate-300">
                     <p className="leading-relaxed">
-                      Your booking request has been sent. The provider confirms
-                      requests and updates delivery from their owner listing
-                      page.
+                      Your platform-paid booking request has been sent. The
+                      provider confirms requests and self-pickup handover from
+                      their owner listing page.
                     </p>
                     <Link href={ownerListingHref} className="block">
                       <Button
@@ -658,13 +728,14 @@ export default function BookingDetailPage() {
                 {booking.status === 'accepted_confirmed' && (
                   <div className="space-y-3 text-xs text-slate-300">
                     <p className="text-emerald-400 font-medium">
-                      ✓ Accepted & Confirmed — Shoot dates are locked on the
+                      ✓ Accepted &amp; Confirmed — Shoot dates are locked on the
                       listing calendar.
                     </p>
                     <p className="leading-relaxed">
-                      Next step: Provider updates status to{' '}
-                      <strong>Delivered</strong> on their listing page when
-                      equipment or access is handed over.
+                      Next step: Pick up at{' '}
+                      <strong>{pickupLocation}</strong>. Provider marks{' '}
+                      <strong>Picked Up</strong> on their listing page at
+                      handover.
                     </p>
                     <Link href={ownerListingHref} className="block">
                       <Button
@@ -682,9 +753,9 @@ export default function BookingDetailPage() {
                 {booking.status === 'delivered' && (
                   <div className="space-y-3 text-xs text-slate-300">
                     <p className="text-sky-400 font-medium">
-                      ✓ Delivered — Ready for shoot dates ({booking.start_date}
-                      ). Automatically moves to In Progress during shoot dates
-                      and Completed after {booking.end_date}.
+                      ✓ Picked Up — Ready for shoot dates ({booking.start_date}).
+                      Automatically moves to In Progress during shoot dates and
+                      Completed after {booking.end_date}.
                     </p>
                     <Link href={ownerListingHref} className="block">
                       <Button
@@ -703,8 +774,8 @@ export default function BookingDetailPage() {
                   <div className="space-y-3 text-xs text-slate-300">
                     <p className="text-amber-300 font-medium">
                       Shoot dates currently In Progress ({booking.start_date} –{' '}
-                      {booking.end_date}). Automatically marks Completion after{' '}
-                      {booking.end_date}.
+                      {booking.end_date}). Automatically marks Completion and
+                      releases payout after {booking.end_date}.
                     </p>
                     <Button
                       type="button"
@@ -715,14 +786,14 @@ export default function BookingDetailPage() {
                       className="w-full"
                     >
                       <CheckCircle2 className="h-3.5 w-3.5" />
-                      Mark Completion (Date Ended)
+                      Mark Completion (Release Payout)
                     </Button>
                   </div>
                 )}
 
                 {booking.status === 'completed' && (
                   <p className="text-xs text-emerald-400 font-medium">
-                    ✓ Booking Completed & COD settled.
+                    ✓ Booking Completed &amp; SetHouse escrow released.
                   </p>
                 )}
 

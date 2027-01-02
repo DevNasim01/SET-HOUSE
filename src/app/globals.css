@@ -3,6 +3,10 @@
 
 @custom-variant dark (&:where(.dark, .dark *));
 
+html.dark {
+  color-scheme: dark;
+}
+
 .cl-userButtonPopoverActionButton,
 .cl-userButtonPopoverActionButton *,
 .cl-userButtonPopoverActionButton:hover,

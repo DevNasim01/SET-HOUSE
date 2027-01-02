@@ -166,7 +166,7 @@ export function ClerkConnectedAuth({
       } else {
         const { error } = await signUp.sso({
           strategy,
-          redirectUrl: '/account',
+          redirectUrl: '/account?onboarding=1#verification',
           redirectCallbackUrl: '/sso-callback',
         });
         if (error) {
@@ -416,8 +416,8 @@ export function ClerkConnectedAuth({
           setLocalError(extractErrorMessage(finErr, 'Could not finish account setup.'));
           return;
         }
-        toast('Account created! Welcome to SetHouse', 'success');
-        router.push('/account');
+        toast('Account created! Next: upload verification photos & video.', 'success');
+        router.push('/account?onboarding=1#verification');
         router.refresh();
         return;
       }
@@ -461,8 +461,8 @@ export function ClerkConnectedAuth({
           setLocalError(extractErrorMessage(finErr, 'Verified, but could not start session.'));
           return;
         }
-        toast('Email verified! Welcome to SetHouse', 'success');
-        router.push('/account');
+        toast('Email verified! Complete provider verification next.', 'success');
+        router.push('/account?onboarding=1#verification');
         router.refresh();
         return;
       }
@@ -554,9 +554,18 @@ export function ClerkConnectedAuth({
               : 'Create Your Account'}
         </h1>
         <p className="text-xs text-slate-400">
-          Book cinema gear, manage listings, and confirm shoot requests.
+          Free membership · 4% marketplace fee (2% buyer + 2% provider) ·
+          Self-pickup at provider location.
         </p>
       </div>
+
+      {tab === 'signup' && signUpStep === 'form' && (
+        <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 text-[11px] text-amber-100 leading-relaxed">
+          <strong>2-Step Provider Verification:</strong> After creating your
+          free account, upload verification photos, a walkthrough video, and a
+          short bio in My Account to list gear for hire or sale.
+        </div>
+      )}
 
       <AuthTabSwitcher tab={tab} onSelect={switchTab} />
 

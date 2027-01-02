@@ -110,7 +110,8 @@ export function CityCombobox({
 
       <PopoverContent
         align="start"
-        className="w-[260px] p-0"
+        sideOffset={8}
+        className="w-[max(260px,var(--radix-popover-trigger-width))] max-w-[calc(100vw-1.5rem)] p-0"
       >
         <Command shouldFilter={true}>
           <CommandInput

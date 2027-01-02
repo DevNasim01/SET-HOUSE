@@ -46,6 +46,7 @@ interface AppContextValue {
   startLoader: () => void;
   stopLoader: () => void;
   isNavigating: boolean;
+  refreshProfile: () => void;
 }
 
 const DEFAULT_TAXONOMY: TaxonomyData = {
@@ -64,6 +65,7 @@ const AppContext = createContext<AppContextValue>({
   startLoader: () => {},
   stopLoader: () => {},
   isNavigating: false,
+  refreshProfile: () => {},
 });
 
 export function useApp() {
@@ -145,8 +147,11 @@ function ClerkUserSync({
         name,
         studioName: name,
         city: 'Mumbai',
+        pickupAddress: '',
         email,
-        bio: 'Verified SetHouse member.',
+        bio: 'Complete provider verification to publish listings.',
+        gstNumber: null,
+        verificationStatus: 'incomplete',
       },
       true
     );
@@ -165,6 +170,7 @@ export function AppProvider({
   const [resolvedUser, setResolvedUser] =
     useState<CurrentUserProfile>(CURRENT_USER);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
+  const [profileRefreshSeq, setProfileRefreshSeq] = useState(0);
 
   const handleSyncUser = useCallback(
     (nextUser: CurrentUserProfile, signedIn: boolean) => {
@@ -173,6 +179,11 @@ export function AppProvider({
     },
     []
   );
+
+  const refreshProfile = useCallback(() => {
+    setProfileRefreshSeq((seq) => seq + 1);
+  }, []);
+
   const [taxonomy, setTaxonomy] = useState<TaxonomyData>(DEFAULT_TAXONOMY);
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [progress, setProgress] = useState<number>(0);
@@ -225,6 +236,35 @@ export function AppProvider({
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (clerkEnabled && !isAuthenticated) return;
+    const controller = new AbortController();
+
+    fetch('/api/profile', { signal: controller.signal })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        const p = data?.profile;
+        if (!p) return;
+        setResolvedUser((prev) => {
+          if (p.user_id && prev.id !== p.user_id) return prev;
+          return {
+            ...prev,
+            slug: p.slug || prev.slug,
+            studioName: p.studio_name || prev.studioName,
+            city: p.city || prev.city,
+            pickupAddress: p.pickup_address ?? prev.pickupAddress,
+            bio: p.about_bio || prev.bio,
+            gstNumber: p.gst_number ?? prev.gstNumber,
+            verificationStatus:
+              p.verification_status === 'verified' ? 'verified' : 'incomplete',
+          };
+        });
+      })
+      .catch(() => {});
+
+    return () => controller.abort();
+  }, [clerkEnabled, isAuthenticated, resolvedUser.id, profileRefreshSeq]);
+
   return (
     <AppContext.Provider
       value={{
@@ -236,6 +276,7 @@ export function AppProvider({
         startLoader,
         stopLoader,
         isNavigating: visible,
+        refreshProfile,
       }}
     >
       {clerkEnabled && <ClerkUserSync onSync={handleSyncUser} />}

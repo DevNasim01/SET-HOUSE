@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { listListings, createListing } from '@/lib/store';
+import { listListings, createListing, getProviderProfile } from '@/lib/store';
 import { getResolvedServerActor } from '@/lib/server-auth';
 import {
   validateListingInput,
@@ -86,6 +86,25 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    if (actor.clerkEnabled && actor.authenticated && actor.user) {
+      const profile = await getProviderProfile(actor.user.id, {
+        slug: actor.user.slug,
+        fullName: actor.user.name,
+        studioName: actor.user.studioName,
+        city: actor.user.city,
+      });
+      if (profile.verification_status !== 'verified') {
+        return NextResponse.json(
+          {
+            code: 'PROVIDER_VERIFICATION_REQUIRED',
+            detail:
+              'Complete provider verification (upload studio/gear photos, a walkthrough video, self-pickup address, and bio) in My Account before publishing a listing.',
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const created = await createListing({
       ...body,
       owner_id: actor.user?.id || body.owner_id,

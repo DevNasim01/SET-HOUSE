@@ -6,8 +6,17 @@ import {
 } from './taxonomy';
 
 export type OrderType = 'rental' | 'purchase';
-export type PaymentMethod = 'cash_on_delivery';
+export type PaymentMethod = 'platform_online' | 'cash_on_delivery';
+export type PaymentChannel = 'upi' | 'card' | 'netbanking';
 export type FulfillmentMode = 'pickup' | 'delivery';
+
+export const HIRER_FEE_RATE = 0.02;
+export const PROVIDER_FEE_RATE = 0.02;
+export const TOTAL_PLATFORM_FEE_RATE = 0.04;
+export const MEMBERSHIP_FEE_PAISE = 0;
+
+export const GSTIN_REGEX =
+  /^[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z]{1}[1-9A-Z]{1}Z[0-9A-Z]{1}$/;
 
 export type BookingStatus =
   | 'requested'
@@ -37,7 +46,7 @@ export const PURCHASE_STAGES: BookingStatus[] = ['requested', 'delivered'];
 export const BOOKING_STATUS_LABELS: Record<BookingStatus, string> = {
   requested: 'Request',
   accepted_confirmed: 'Accept & Confirm',
-  delivered: 'Delivered',
+  delivered: 'Picked Up',
   in_progress: 'In Progress',
   completed: 'Completion',
   cancelled: 'Cancelled',
@@ -46,9 +55,9 @@ export const BOOKING_STATUS_LABELS: Record<BookingStatus, string> = {
 export const PURCHASE_STATUS_LABELS: Record<BookingStatus, string> = {
   requested: 'Book Request',
   accepted_confirmed: 'Book Request',
-  delivered: 'Delivered',
-  in_progress: 'Delivered',
-  completed: 'Delivered',
+  delivered: 'Picked Up & Settled',
+  in_progress: 'Picked Up & Settled',
+  completed: 'Picked Up & Settled',
   cancelled: 'Cancelled',
 };
 
@@ -71,6 +80,7 @@ export function getStagesForOrderType(
 export type AvailabilityMode = 'always' | 'until_date';
 
 export const MAX_LISTING_PHOTOS = 4;
+export const MAX_VERIFICATION_PHOTOS = 4;
 
 export interface ListingMediaItem {
   id: string;
@@ -78,6 +88,32 @@ export interface ListingMediaItem {
   url: string;
   public_id?: string | null;
   caption?: string;
+}
+
+export interface ProviderVerificationSummary {
+  about_bio: string;
+  studio_name: string;
+  city: string;
+  pickup_address: string;
+  verification_photos: ListingMediaItem[];
+  verification_video: ListingMediaItem | null;
+  verified: boolean;
+}
+
+export interface ProviderProfileRecord {
+  user_id: string;
+  slug: string;
+  full_name: string;
+  studio_name: string;
+  city: string;
+  pickup_address: string;
+  about_bio: string;
+  gst_number: string | null;
+  has_transacted: boolean;
+  verification_photos: ListingMediaItem[];
+  verification_video: ListingMediaItem | null;
+  verification_status: 'verified' | 'incomplete';
+  updated_at: string;
 }
 
 export interface ListingRecord {
@@ -98,6 +134,8 @@ export interface ListingRecord {
   owner_slug: string;
   owner_name: string;
   owner_role: string;
+  pickup_address?: string | null;
+  owner_verification?: ProviderVerificationSummary | null;
   rating: number | null;
   review_count: number;
   cover_url: string | null;
@@ -135,7 +173,10 @@ export interface BookingRecord {
   id: string;
   order_type: OrderType;
   payment_method: PaymentMethod;
+  payment_channel?: PaymentChannel;
+  payment_ref?: string | null;
   fulfillment_mode: FulfillmentMode;
+  pickup_location?: string | null;
   shipping_address: string | null;
   dispatch_note: string | null;
   listing_id: string;
@@ -143,18 +184,29 @@ export interface BookingRecord {
   listing_kind: ListingKind;
   listing_category_label: string;
   listing_city: string;
+  owner_id?: string;
   owner_slug: string;
+  buyer_id?: string;
   customer_name: string;
   provider_name: string;
+  buyer_gstin?: string | null;
+  provider_gstin?: string | null;
   start_date: string;
   end_date: string;
   days_count: number;
   brief: string;
   status: BookingStatus;
   quote_paise: number | null;
+  hirer_fee_paise?: number | null;
+  provider_fee_paise?: number | null;
   fee_paise: number | null;
+  total_payable_paise?: number | null;
   provider_net_paise: number | null;
-  payment_status: 'cod_pending' | 'cod_collected';
+  payment_status:
+    | 'paid_escrow'
+    | 'released_to_provider'
+    | 'cod_pending'
+    | 'cod_collected';
   checklist: BookingChecklistItem[];
   events: BookingTimelineEvent[];
   review: BookingReview | null;
@@ -167,6 +219,7 @@ export interface NewListingInput {
   title: string;
   description: string;
   city: string;
+  pickup_address?: string | null;
   price_rupees: number | null;
   price_unit: PriceUnit;
   condition?: 'new' | 'used' | null;
@@ -477,17 +530,155 @@ export function isDateAvailableForListing(
   return true;
 }
 
+export function normalizeGSTIN(raw: string | null | undefined): string {
+  return typeof raw === 'string' ? raw.trim().toUpperCase() : '';
+}
+
+export function validateGSTIN(raw: string | null | undefined): {
+  valid: boolean;
+  value: string;
+  error?: string;
+} {
+  const value = normalizeGSTIN(raw);
+  if (!value) {
+    return {
+      valid: false,
+      value,
+      error: 'GST number (15-character GSTIN) is mandatory for your first transaction.',
+    };
+  }
+  if (!GSTIN_REGEX.test(value)) {
+    return {
+      valid: false,
+      value,
+      error:
+        'Enter a valid 15-character Indian GSTIN (e.g. 27AAPFU0939F1ZV).',
+    };
+  }
+  return { valid: true, value };
+}
+
+export function isProviderProfileVerified(
+  profile: Partial<ProviderProfileRecord> | null | undefined
+): boolean {
+  if (!profile) return false;
+  const bioOk =
+    typeof profile.about_bio === 'string' &&
+    profile.about_bio.trim().length >= 20;
+  const studioOk =
+    typeof profile.studio_name === 'string' &&
+    profile.studio_name.trim().length >= 2;
+  const cityOk =
+    typeof profile.city === 'string' && profile.city.trim().length > 0;
+  const pickupOk =
+    typeof profile.pickup_address === 'string' &&
+    profile.pickup_address.trim().length >= 8;
+  const photosOk =
+    Array.isArray(profile.verification_photos) &&
+    profile.verification_photos.length >= 1 &&
+    profile.verification_photos.every((p) => p && isSafeMediaSource(p.url));
+  const videoOk =
+    Boolean(profile.verification_video) &&
+    typeof profile.verification_video?.url === 'string' &&
+    isSafeMediaSource(profile.verification_video.url);
+  return bioOk && studioOk && cityOk && pickupOk && photosOk && videoOk;
+}
+
+export function validateProviderProfileInput(input: {
+  studio_name?: string;
+  city?: string;
+  pickup_address?: string;
+  about_bio?: string;
+  gst_number?: string | null;
+  verification_photos?: ListingMediaItem[];
+  verification_video?: ListingMediaItem | null;
+}): { valid: boolean; error?: string } {
+  if (!input.studio_name || input.studio_name.trim().length < 2) {
+    return { valid: false, error: 'Please enter your name or studio name.' };
+  }
+  if (!input.city || !input.city.trim()) {
+    return { valid: false, error: 'Please choose your city / hub.' };
+  }
+  if (!input.pickup_address || input.pickup_address.trim().length < 8) {
+    return {
+      valid: false,
+      error:
+        'Please enter your studio or self-pickup address (minimum 8 characters).',
+    };
+  }
+  if (!input.about_bio || input.about_bio.trim().length < 20) {
+    return {
+      valid: false,
+      error:
+        'Please write at least 20 characters about yourself, your gear, and your experience.',
+    };
+  }
+  if (
+    !Array.isArray(input.verification_photos) ||
+    input.verification_photos.length === 0
+  ) {
+    return {
+      valid: false,
+      error:
+        'Please upload at least 1 verification photo (studio, inventory, or serial tag).',
+    };
+  }
+  if (input.verification_photos.length > MAX_VERIFICATION_PHOTOS) {
+    return {
+      valid: false,
+      error: `At most ${MAX_VERIFICATION_PHOTOS} verification photos are allowed.`,
+    };
+  }
+  if (
+    input.verification_photos.some(
+      (p) => !p || typeof p.url !== 'string' || !isSafeMediaSource(p.url)
+    )
+  ) {
+    return {
+      valid: false,
+      error: 'One or more verification photo URLs are invalid.',
+    };
+  }
+  if (
+    !input.verification_video ||
+    typeof input.verification_video.url !== 'string' ||
+    !isSafeMediaSource(input.verification_video.url)
+  ) {
+    return {
+      valid: false,
+      error:
+        'Please upload a short verification video showing yourself and your equipment or studio.',
+    };
+  }
+  if (input.gst_number && normalizeGSTIN(input.gst_number)) {
+    const gstCheck = validateGSTIN(input.gst_number);
+    if (!gstCheck.valid) {
+      return { valid: false, error: gstCheck.error };
+    }
+  }
+  return { valid: true };
+}
+
 export function calculateBookingQuoteBreakdown(quotePaise: number): {
   quote_paise: number;
+  hirer_fee_paise: number;
+  provider_fee_paise: number;
   fee_paise: number;
+  total_payable_paise: number;
   provider_net_paise: number;
 } {
   const safeQuote = Math.max(0, Math.round(quotePaise));
-  const fee_paise = Math.round(safeQuote * 0.03);
-  const provider_net_paise = safeQuote - fee_paise;
+  const hirer_fee_paise = Math.round(safeQuote * HIRER_FEE_RATE);
+  const provider_fee_paise = Math.round(safeQuote * PROVIDER_FEE_RATE);
+  const fee_paise = hirer_fee_paise + provider_fee_paise;
+  const total_payable_paise = safeQuote + hirer_fee_paise;
+  const provider_net_paise = safeQuote - provider_fee_paise;
   return {
     quote_paise: safeQuote,
+    hirer_fee_paise,
+    provider_fee_paise,
     fee_paise,
+    total_payable_paise,
     provider_net_paise,
   };
 }
@@ -578,11 +769,12 @@ export function validateListingInput(input: Partial<NewListingInput>): {
 
 /**
  * Returns available actions for a booking or purchase order.
+ * Self-Pickup only (no delivery) & Platform Checkout (4% total fee: 2% + 2%).
  * - For Equipment Purchases (`orderType === 'purchase'`):
- *   requested (Book Request) -> deliver ("Mark Delivered (COD Collected & Sold)") or cancel
+ *   requested (Book Request) -> deliver ("Mark Picked Up (Payment Released & Sold)") or cancel
  * - For Rentals / Crew / Studios (`orderType === 'rental'`):
  *   requested -> accept_confirm ("Accept & Confirm"), cancel ("Decline Request")
- *   accepted_confirmed -> deliver ("Update to Delivered"), cancel ("Cancel Booking")
+ *   accepted_confirmed -> deliver ("Mark Picked Up (Handed Over)"), cancel ("Cancel Booking")
  *   delivered -> start_in_progress ("Mark In Progress (Date Running)")
  *   in_progress -> complete ("Mark Completion (Date Ended)")
  */
@@ -597,7 +789,7 @@ export function getAvailableBookingActions(
         return [
           {
             action: 'deliver',
-            label: 'Mark Delivered (COD Collected & Sold)',
+            label: 'Mark Picked Up (Payment Released & Sold)',
           },
           { action: 'cancel', label: 'Decline Request', destructive: true },
         ];
@@ -625,7 +817,7 @@ export function getAvailableBookingActions(
     },
     accepted_confirmed: {
       provider: [
-        { action: 'deliver', label: 'Update to Delivered' },
+        { action: 'deliver', label: 'Mark Picked Up (Handed Over)' },
         { action: 'cancel', label: 'Cancel Booking', destructive: true },
       ],
       customer: [
@@ -667,6 +859,7 @@ export function applyBookingAction(
     quoteRupees?: number | null;
     note?: string | null;
     dispatchNote?: string | null;
+    providerGstin?: string | null;
     actorRole?: 'customer' | 'provider';
   }
 ): BookingRecord {
@@ -684,13 +877,20 @@ export function applyBookingAction(
 
   let nextStatus: BookingStatus = booking.status;
   let quote_paise = booking.quote_paise;
+  let hirer_fee_paise = booking.hirer_fee_paise ?? null;
+  let provider_fee_paise = booking.provider_fee_paise ?? null;
   let fee_paise = booking.fee_paise;
+  let total_payable_paise = booking.total_payable_paise ?? null;
   let provider_net_paise = booking.provider_net_paise;
   let payment_status = booking.payment_status;
   let dispatch_note = booking.dispatch_note;
+  let provider_gstin = booking.provider_gstin || null;
 
   if (payload.dispatchNote && payload.dispatchNote.trim()) {
     dispatch_note = payload.dispatchNote.trim();
+  }
+  if (payload.providerGstin && normalizeGSTIN(payload.providerGstin)) {
+    provider_gstin = normalizeGSTIN(payload.providerGstin);
   }
 
   if (action === 'accept_confirm') {
@@ -705,17 +905,22 @@ export function applyBookingAction(
     }
     const breakdown = calculateBookingQuoteBreakdown(Math.round(rupees * 100));
     quote_paise = breakdown.quote_paise;
+    hirer_fee_paise = breakdown.hirer_fee_paise;
+    provider_fee_paise = breakdown.provider_fee_paise;
     fee_paise = breakdown.fee_paise;
+    total_payable_paise = breakdown.total_payable_paise;
     provider_net_paise = breakdown.provider_net_paise;
     nextStatus = 'accepted_confirmed';
   } else if (action === 'deliver') {
     nextStatus = 'delivered';
-    payment_status = 'cod_collected';
+    if (orderType === 'purchase') {
+      payment_status = 'released_to_provider';
+    }
   } else if (action === 'start_in_progress') {
     nextStatus = 'in_progress';
   } else if (action === 'complete') {
     nextStatus = 'completed';
-    payment_status = 'cod_collected';
+    payment_status = 'released_to_provider';
   } else if (action === 'cancel') {
     nextStatus = 'cancelled';
   }
@@ -725,9 +930,9 @@ export function applyBookingAction(
 
   const defaultNote =
     action === 'deliver' && orderType === 'purchase'
-      ? 'Equipment delivered and Cash on Delivery settled. Listing automatically removed.'
+      ? 'Picked up at provider location. SetHouse platform payout released (minus 2% fee) and listing removed.'
       : action === 'deliver'
-        ? 'Handed over / delivered. Cash on Delivery settled on handover.'
+        ? 'Self-pickup handover completed at provider location.'
         : null;
 
   const newEvent: BookingTimelineEvent = {
@@ -742,10 +947,14 @@ export function applyBookingAction(
     ...booking,
     status: nextStatus,
     quote_paise,
+    hirer_fee_paise,
+    provider_fee_paise,
     fee_paise,
+    total_payable_paise,
     provider_net_paise,
     payment_status,
     dispatch_note,
+    provider_gstin,
     events: [...booking.events, newEvent],
   };
 }
@@ -794,7 +1003,7 @@ export function reconcileBookingLifecycleByDate(
       updated: {
         ...booking,
         status: 'completed',
-        payment_status: 'cod_collected',
+        payment_status: 'released_to_provider',
         events,
       },
       changed: true,
@@ -948,17 +1157,17 @@ export function buildDefaultChecklist(
   if (kind === 'equipment_sale') {
     return [
       {
-        item: 'Optics, sensor & physical condition inspected before dispatch',
+        item: 'Optics, sensor & serial number inspected in person at provider pickup',
         stage: 'requested',
         done: false,
       },
       {
-        item: 'Original flight case, serial invoice & accessories packed',
+        item: 'Original flight case, invoice & accessories verified at pickup',
         stage: 'requested',
         done: false,
       },
       {
-        item: 'Delivered to buyer & Cash on Delivery (COD) settled',
+        item: 'Self-pickup handover signed & SetHouse platform payout released',
         stage: 'delivered',
         done: false,
       },
@@ -967,17 +1176,17 @@ export function buildDefaultChecklist(
   if (kind === 'equipment_hire') {
     return [
       {
-        item: 'Pre-dispatch sensor, optics & battery check completed',
+        item: 'Pre-pickup sensor, optics & battery check completed at provider hub',
         stage: 'accepted_confirmed',
         done: false,
       },
       {
-        item: 'Serial numbers & kit inventory sheet signed at delivery',
+        item: 'Serial numbers & kit inventory sheet signed at self-pickup',
         stage: 'delivered',
         done: false,
       },
       {
-        item: 'All cases, media cards & accessories returned & verified',
+        item: 'All cases, media cards & accessories returned & platform payout settled',
         stage: 'completed',
         done: false,
       },
@@ -991,7 +1200,7 @@ export function buildDefaultChecklist(
         done: false,
       },
       {
-        item: 'Call sheet & crew entry permissions handed over',
+        item: 'Call sheet & crew entry access handed over on site',
         stage: 'delivered',
         done: false,
       },
@@ -1009,7 +1218,7 @@ export function buildDefaultChecklist(
       done: false,
     },
     {
-      item: 'On-set arrival & equipment check completed',
+      item: 'On-set arrival & gear check completed',
       stage: 'delivered',
       done: false,
     },
@@ -1050,6 +1259,10 @@ export function createListingRecordFromInput(
     title: input.title.trim(),
     description: input.description.trim(),
     city: input.city.trim(),
+    pickup_address:
+      typeof input.pickup_address === 'string' && input.pickup_address.trim()
+        ? input.pickup_address.trim()
+        : null,
     price_paise,
     price_unit: isSale ? 'item' : input.price_unit || 'day',
     condition: isSale ? input.condition || 'used' : null,

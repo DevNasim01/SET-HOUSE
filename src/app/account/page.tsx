@@ -1,7 +1,8 @@
 'use client';
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import {
   PlusCircle,
   Calendar,
@@ -10,16 +11,21 @@ import {
   MapPin,
   Clock,
   LogIn,
+  ShieldCheck,
+  AlertTriangle,
 } from 'lucide-react';
 import { ListingRecord, BookingRecord, formatINR } from '@/lib/rules';
 import { PRICE_UNIT_LABELS } from '@/lib/taxonomy';
 import { ListingCoverVisual } from '@/components/listing-card';
+import { ProviderVerificationCard } from '@/components/provider-verification-card';
 import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { BookingListSkeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/components/app-provider';
 
-export default function AccountPage() {
+function AccountContent() {
+  const searchParams = useSearchParams();
+  const onboardingHighlight = searchParams.get('onboarding') === '1';
   const { currentUser, isAuthenticated, clerkEnabled, stopLoader } = useApp();
   const [listings, setListings] = useState<ListingRecord[] | null>(null);
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
@@ -70,6 +76,8 @@ export default function AccountPage() {
     return () => controller.abort();
   }, [currentUser.id, retryToken, stopLoader]);
 
+  const isVerified = currentUser.verificationStatus === 'verified';
+
   return (
     <div className="space-y-8">
       {/* User Profile Card */}
@@ -88,8 +96,9 @@ export default function AccountPage() {
               </h1>
 
               <p className="text-sm text-slate-400">
-                Sign in with Google or email to publish equipment, crew, or
-                studio listings and manage incoming booking requests.
+                Sign in with Google or email to verify your studio, publish
+                equipment or spaces (free membership · 2% buyer + 2% provider fee
+                on transactions), and manage self-pickup orders.
               </p>
             </>
           ) : (
@@ -99,9 +108,19 @@ export default function AccountPage() {
                 <span aria-hidden="true">·</span>
                 <span>{currentUser.studioName}</span>
                 <span aria-hidden="true">·</span>
-                <span className="text-emerald-400 font-medium">
-                  ✓ SetHouse Verified Partner
-                </span>
+                {isVerified ? (
+                  <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
+                    <ShieldCheck className="h-3.5 w-3.5" />
+                    Verified Provider
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                    Verification Incomplete
+                  </span>
+                )}
+                <span aria-hidden="true">·</span>
+                <span className="text-slate-300">Free Membership</span>
               </div>
 
               <h1 className="text-2xl font-extrabold tracking-tight text-white sm:text-3xl">
@@ -110,7 +129,10 @@ export default function AccountPage() {
 
               <p className="text-sm text-slate-400">
                 {currentUser.email ? `${currentUser.email} · ` : ''}
-                {currentUser.city} · {currentUser.bio}
+                {currentUser.city}
+                {currentUser.pickupAddress
+                  ? ` · Pickup: ${currentUser.pickupAddress}`
+                  : ''}
               </p>
             </>
           )}
@@ -131,6 +153,9 @@ export default function AccountPage() {
         </div>
       </Card>
 
+      {/* Provider Registration Verification Card (Photos, Video, Bio, Pickup Address, GSTIN) */}
+      <ProviderVerificationCard onboardingHighlight={onboardingHighlight} />
+
       {/* My Listings Management Section (Acting as Provider) */}
       <section className="space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -139,12 +164,12 @@ export default function AccountPage() {
               My Listings (Provider Workspace)
             </h2>
             <p className="text-xs text-slate-400">
-              Click any of your listings below to open its owner page (
+              Open any of your listings below (
               <span className="font-mono text-slate-300">
                 /{currentUser.slug}/listing/[id]
               </span>
-              ) to review requests, confirm bookings, mark unavailable dates, or
-              remove a listing.
+              ) to review platform-paid requests, enter your GSTIN on your first
+              confirmation, manage self-pickup handovers, or remove a listing.
             </p>
           </div>
         </div>
@@ -236,7 +261,7 @@ export default function AccountPage() {
                         <span aria-hidden="true">·</span>
                         <span className="font-mono text-slate-300 tabular-nums">
                           {isSale
-                            ? 'Direct Purchase · Cash on Delivery'
+                            ? 'Direct Sale · Self-Pickup'
                             : item.availability_mode === 'until_date' &&
                                 item.available_until
                               ? `Available till ${item.available_until}`
@@ -253,7 +278,7 @@ export default function AccountPage() {
                           {formatINR(item.price_paise)}{' '}
                           {item.price_paise !== null
                             ? isSale
-                              ? '· COD'
+                              ? '· Self-Pickup'
                               : PRICE_UNIT_LABELS[item.price_unit]
                             : ''}
                         </span>
@@ -278,7 +303,7 @@ export default function AccountPage() {
                       <span className="inline-flex items-center gap-1.5 rounded-lg bg-amber-500/20 border border-amber-500/40 px-3 py-1.5 text-xs font-bold text-amber-300">
                         <Clock className="h-3.5 w-3.5" />
                         {isSale
-                          ? `${pendingCount} Book Request${pendingCount > 1 ? 's' : ''}`
+                          ? `${pendingCount} Pickup Request${pendingCount > 1 ? 's' : ''}`
                           : `${pendingCount} Request${pendingCount > 1 ? 's' : ''} to Confirm`}
                       </span>
                     ) : activeCount > 0 ? (
@@ -290,7 +315,7 @@ export default function AccountPage() {
                     ) : (
                       <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
                         <Calendar className="h-3.5 w-3.5" />
-                        {isSale ? 'Manage COD Orders' : 'Manage Calendar'}
+                        {isSale ? 'Manage Pickup Orders' : 'Manage Calendar'}
                       </span>
                     )}
 
@@ -306,5 +331,13 @@ export default function AccountPage() {
         )}
       </section>
     </div>
+  );
+}
+
+export default function AccountPage() {
+  return (
+    <Suspense fallback={<BookingListSkeleton rows={4} />}>
+      <AccountContent />
+    </Suspense>
   );
 }

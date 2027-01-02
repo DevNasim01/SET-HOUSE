@@ -91,9 +91,9 @@ export default function BookingsPage() {
             My Bookings & Purchase Orders
           </h1>
           <p className="mt-1 text-sm text-slate-400">
-            Track rental bookings (Request → Accept & Confirm → Delivered → In
-            Progress → Completion) and COD equipment purchases (Book Request →
-            Delivered).
+            Track self-pickup rentals (Request → Accept &amp; Confirm → Picked Up
+            → In Progress → Completion) and equipment purchases (Book Request →
+            Picked Up &amp; Settled).
           </p>
         </div>
 
@@ -112,7 +112,7 @@ export default function BookingsPage() {
             { key: 'all', label: 'All' },
             { key: 'requested', label: 'Request / Book Request' },
             { key: 'accepted_confirmed', label: 'Accept & Confirm' },
-            { key: 'delivered', label: 'Delivered' },
+            { key: 'delivered', label: 'Picked Up' },
             { key: 'in_progress', label: 'In Progress' },
             { key: 'completed', label: 'Completion' },
           ].map((tab) => (
@@ -182,7 +182,7 @@ export default function BookingsPage() {
             </h2>
             <p className="text-sm text-slate-400 max-w-md mx-auto">
               Open any rental listing to pick shoot dates or open equipment for
-              sale to place a Cash on Delivery Book Request.
+              sale to place an online self-pickup Book Request.
             </p>
           </div>
           <Link href="/">
@@ -200,6 +200,7 @@ export default function BookingsPage() {
               (b.listing_kind === 'equipment_sale' ? 'purchase' : 'rental');
             const isPurchase = orderType === 'purchase';
             const statusTone = STATUS_TONES[b.status] || 'text-slate-300';
+            const displayAmount = b.total_payable_paise ?? b.quote_paise;
 
             return (
               <motion.li
@@ -220,7 +221,9 @@ export default function BookingsPage() {
                           isPurchase ? 'text-orange-400' : 'text-amber-400'
                         }`}
                       >
-                        {isPurchase ? 'Purchase Order · COD' : 'Rental · COD'}
+                        {isPurchase
+                          ? 'Purchase · Self-Pickup'
+                          : 'Rental · Self-Pickup'}
                       </span>
                       <span aria-hidden="true">·</span>
                       <span>{b.listing_category_label}</span>
@@ -239,7 +242,10 @@ export default function BookingsPage() {
                       <span aria-hidden="true">·</span>
                       {isPurchase ? (
                         <span className="text-slate-300 truncate max-w-md">
-                          Ship to: {b.shipping_address || b.listing_city}
+                          Pickup bay:{' '}
+                          {b.pickup_location ||
+                            b.shipping_address ||
+                            b.listing_city}
                         </span>
                       ) : (
                         <span className="font-mono text-slate-300 tabular-nums">
@@ -274,7 +280,7 @@ export default function BookingsPage() {
 
                     <div className="flex items-center gap-3">
                       <span className="font-mono text-sm font-bold text-white tabular-nums">
-                        {formatINR(b.quote_paise)}
+                        {formatINR(displayAmount)}
                       </span>
                       <ArrowRight className="h-4 w-4 text-slate-500 transition-transform group-hover:translate-x-0.5 group-hover:text-amber-400" />
                     </div>

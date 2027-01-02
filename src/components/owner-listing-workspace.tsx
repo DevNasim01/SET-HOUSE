@@ -14,14 +14,14 @@ import {
   MapPin,
   ShieldCheck,
   Trash2,
-  Truck,
   PlayCircle,
-  Banknote,
+  CreditCard,
   PackageCheck,
   Pencil,
   X,
   Info,
   AlertTriangle,
+  FileCheck2,
 } from 'lucide-react';
 import {
   ListingRecord,
@@ -33,6 +33,7 @@ import {
   formatINR,
   formatDateReadable,
   toLocalISODate,
+  validateGSTIN,
 } from '@/lib/rules';
 import { PRICE_UNIT_LABELS } from '@/lib/taxonomy';
 import { ListingCoverVisual } from '@/components/listing-card';
@@ -60,7 +61,8 @@ import { useApp } from '@/components/app-provider';
 
 export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
   const router = useRouter();
-  const { toast, startLoader, stopLoader } = useApp();
+  const { toast, startLoader, stopLoader, currentUser, refreshProfile } =
+    useApp();
 
   const [listing, setListing] = useState<ListingRecord | null>(null);
   const [bookings, setBookings] = useState<BookingRecord[]>([]);
@@ -75,7 +77,17 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
     orderId: string;
     buyerName: string;
     title: string;
+    netPaise: number | null;
   } | null>(null);
+
+  const [pendingGstAction, setPendingGstAction] = useState<{
+    booking: BookingRecord;
+    action: BookingActionType;
+  } | null>(null);
+  const [providerGstinInput, setProviderGstinInput] = useState<string>(
+    currentUser.gstNumber || ''
+  );
+  const [gstDialogError, setGstDialogError] = useState<string>('');
 
   const [savingWindow, setSavingWindow] = useState<boolean>(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState<boolean>(false);
@@ -191,9 +203,10 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
     }
   }
 
-  async function handleBookingAction(
+  async function executeBookingAction(
     booking: BookingRecord,
-    action: BookingActionType
+    action: BookingActionType,
+    explicitProviderGst?: string
   ) {
     setBusyBookingId(`${booking.id}-${action}`);
     startLoader();
@@ -216,6 +229,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
           action,
           quote_rupees: quoteRupees,
           dispatch_note: dispatchNote,
+          provider_gstin: explicitProviderGst,
           actor_role: 'provider',
         }),
       });
@@ -224,14 +238,21 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
         throw new Error(data.detail || 'Failed to update order');
       }
 
+      if (explicitProviderGst) {
+        refreshProfile();
+      }
+      setPendingGstAction(null);
+      setGstDialogError('');
+
       if (data.listingAutoRemoved) {
         setSoldOrderInfo({
           orderId: data.id,
           buyerName: data.customer_name,
           title: listing?.title || data.listing_title,
+          netPaise: data.provider_net_paise ?? null,
         });
         toast(
-          `Order #${booking.id} Delivered & COD settled! Listing has been automatically removed.`
+          `Order #${booking.id} Picked Up & settled! Listing has been automatically removed.`
         );
         return;
       }
@@ -265,6 +286,46 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
     }
   }
 
+  function handleBookingAction(
+    booking: BookingRecord,
+    action: BookingActionType
+  ) {
+    const needsGst =
+      (action === 'accept_confirm' || action === 'deliver') &&
+      !currentUser.gstNumber &&
+      !booking.provider_gstin;
+
+    if (needsGst) {
+      setGstDialogError('');
+      setProviderGstinInput(currentUser.gstNumber || '');
+      setPendingGstAction({ booking, action });
+      return;
+    }
+
+    void executeBookingAction(
+      booking,
+      action,
+      currentUser.gstNumber || booking.provider_gstin || undefined
+    );
+  }
+
+  async function handleConfirmGstAndExecute(e: React.FormEvent) {
+    e.preventDefault();
+    if (!pendingGstAction) return;
+    const gstCheck = validateGSTIN(providerGstinInput);
+    if (!gstCheck.valid) {
+      setGstDialogError(
+        gstCheck.error || 'Enter a valid 15-character GSTIN to continue.'
+      );
+      return;
+    }
+    await executeBookingAction(
+      pendingGstAction.booking,
+      pendingGstAction.action,
+      gstCheck.value
+    );
+  }
+
   async function handleRemoveListing() {
     if (!listing) return;
     setDeleting(true);
@@ -296,14 +357,17 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
         </div>
         <div className="space-y-2">
           <h1 className="text-xl font-extrabold text-white">
-            Equipment Delivered & Sold — Listing Automatically Removed
+            Equipment Picked Up & Sold — Listing Automatically Removed
           </h1>
           <p className="text-sm text-slate-300 leading-relaxed">
             <strong>{soldOrderInfo.title}</strong> was marked{' '}
-            <strong className="text-emerald-400">Delivered</strong> to{' '}
-            <strong>{soldOrderInfo.buyerName}</strong> with Cash on Delivery
-            settled. The listing has been automatically removed from the
-            marketplace.
+            <strong className="text-emerald-400">Picked Up &amp; Settled</strong>{' '}
+            with <strong>{soldOrderInfo.buyerName}</strong>. SetHouse platform
+            escrow payout
+            {soldOrderInfo.netPaise !== null
+              ? ` (${formatINR(soldOrderInfo.netPaise)} net after 2% provider fee)`
+              : ''}{' '}
+            is released and the listing has been automatically removed.
           </p>
         </div>
         <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
@@ -354,6 +418,74 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
 
   return (
     <div className="space-y-8">
+      {/* Provider Mandatory First-Transaction GSTIN Dialog */}
+      <Dialog
+        open={Boolean(pendingGstAction)}
+        onOpenChange={(open) => {
+          if (!open) {
+            setPendingGstAction(null);
+            setGstDialogError('');
+          }
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2">
+              <FileCheck2 className="h-5 w-5 text-amber-400" />
+              GST Number Required (First Transaction)
+            </DialogTitle>
+            <DialogDescription className="pt-1">
+              Enter your 15-character GSTIN to confirm or hand over your first
+              SetHouse marketplace transaction. It is saved on your provider
+              profile for all future orders.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleConfirmGstAndExecute} className="space-y-4">
+            <div>
+              <label
+                htmlFor="provider-gstin-modal"
+                className="mb-1.5 block text-xs font-semibold text-slate-300"
+              >
+                Provider GSTIN
+              </label>
+              <Input
+                id="provider-gstin-modal"
+                required
+                maxLength={15}
+                value={providerGstinInput}
+                onChange={(e) => {
+                  setProviderGstinInput(e.target.value.toUpperCase());
+                  setGstDialogError('');
+                }}
+                placeholder="e.g. 27AABCU9603R1ZM"
+                className="font-mono uppercase"
+              />
+              {gstDialogError && (
+                <p role="alert" className="mt-1.5 text-xs text-rose-300">
+                  {gstDialogError}
+                </p>
+              )}
+            </div>
+            <DialogFooter>
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setPendingGstAction(null)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                loading={busyBookingId !== null}
+                loadingText="Confirming…"
+              >
+                Save GSTIN & Proceed
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
       {/* Top Breadcrumb & Owner Actions Bar */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <Link
@@ -379,7 +511,6 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
             </Button>
           </Link>
 
-          {/* shadcn Dialog for Destructive Remove Listing */}
           <Dialog open={deleteDialogOpen} onOpenChange={setDeleteDialogOpen}>
             <DialogTrigger asChild>
               <Button type="button" variant="destructive" size="sm">
@@ -444,7 +575,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1">
                 <MapPin className="h-3.5 w-3.5" />
-                {listing.city}
+                Self-Pickup: {listing.pickup_address || listing.city}
               </span>
               {listing.verified_until && (
                 <>
@@ -473,7 +604,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
             {listing.price_paise !== null && (
               <div className="text-xs text-slate-400">
                 {isPurchaseListing
-                  ? 'Direct Purchase · COD'
+                  ? 'Self-Pickup · Platform Pay'
                   : PRICE_UNIT_LABELS[listing.price_unit]}
               </div>
             )}
@@ -481,7 +612,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
         </div>
       </Card>
 
-      {/* Main Workspace: Purchase Fulfillment (No Calendar) OR Rental Bookings + Calendar */}
+      {/* Main Workspace: Purchase Self-Pickup (No Calendar) OR Rental Bookings + Calendar */}
       <div className="grid gap-8 lg:grid-cols-12">
         <section
           className={`space-y-4 ${
@@ -492,7 +623,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
             <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
                 {isPurchaseListing
-                  ? 'Equipment Purchase Requests (COD)'
+                  ? 'Equipment Pickup Requests'
                   : 'Booking Requests for This Listing'}
                 {pendingRequestsCount > 0 && (
                   <Badge variant="default">
@@ -502,8 +633,8 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
               </h2>
               <p className="text-xs text-slate-400">
                 {isPurchaseListing
-                  ? 'All equipment sales use Cash on Delivery. Mark a Book Request as Delivered after physical handover to settle payment and auto-remove this listing.'
-                  : 'Accept & confirm requests to lock dates on the calendar, enter dispatch notes for delivery, and track auto-completion after shoot dates end.'}
+                  ? 'Buyers pay online to SetHouse escrow and inspect/pick up at your bay. Mark Picked Up after handover to release payout (minus 2% provider fee) and auto-remove this listing.'
+                  : 'Accept & confirm requests to lock dates on the calendar, log self-pickup handover notes, and track auto-completion after shoot dates end.'}
               </p>
             </div>
           </div>
@@ -513,13 +644,13 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
               <Clock className="mx-auto h-8 w-8 text-slate-500" />
               <h3 className="text-sm font-bold text-white">
                 {isPurchaseListing
-                  ? 'No purchase requests for this equipment yet'
+                  ? 'No pickup purchase requests yet'
                   : 'No booking requests for this listing yet'}
               </h3>
               <p className="text-xs text-slate-400">
                 {isPurchaseListing
-                  ? 'When buyers place a Book Request (COD) from Explore, their delivery address and order details will appear here.'
-                  : 'When hirers request dates on this listing from Explore, their requests will appear right here for you to confirm.'}
+                  ? 'When buyers pay online for self-pickup on Explore, their order and GST details will appear here.'
+                  : 'When hirers request shoot dates on Explore, their platform-paid requests will appear right here.'}
               </p>
             </Card>
           ) : (
@@ -556,56 +687,58 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className="inline-flex items-center gap-1 text-emerald-400 font-medium">
-                            <Banknote className="h-3 w-3" />
-                            {b.payment_status === 'cod_collected'
-                              ? 'COD Collected'
-                              : 'Cash on Delivery'}
+                            <CreditCard className="h-3 w-3" />
+                            {b.payment_status === 'released_to_provider'
+                              ? 'Payout Released'
+                              : 'Paid in SetHouse Escrow'}
                           </span>
                         </div>
                         <h3 className="text-base font-bold text-white">
                           {orderType === 'purchase' ? 'Buyer' : 'Hirer'}:{' '}
                           {b.customer_name}
                         </h3>
-                        {orderType === 'purchase' ? (
-                          <p className="text-xs text-amber-300">
-                            Ship To:{' '}
-                            <span className="text-slate-200">
-                              {b.shipping_address || b.listing_city}
-                            </span>
+                        <p className="text-xs text-amber-300">
+                          Self-Pickup Bay:{' '}
+                          <span className="text-slate-200">
+                            {b.pickup_location ||
+                              listing.pickup_address ||
+                              b.listing_city}
+                          </span>
+                        </p>
+                        {orderType !== 'purchase' && (
+                          <p className="font-mono text-xs text-slate-300 tabular-nums">
+                            Shoot Dates: {formatDateReadable(b.start_date)}
+                            {b.end_date !== b.start_date
+                              ? ` → ${formatDateReadable(b.end_date)}`
+                              : ''}{' '}
+                            ({b.days_count}{' '}
+                            {b.days_count === 1 ? 'day' : 'days'})
                           </p>
-                        ) : (
-                          <div className="space-y-0.5">
-                            <p className="font-mono text-xs text-amber-300 tabular-nums">
-                              Shoot Dates: {formatDateReadable(b.start_date)}
-                              {b.end_date !== b.start_date
-                                ? ` → ${formatDateReadable(b.end_date)}`
-                                : ''}{' '}
-                              ({b.days_count}{' '}
-                              {b.days_count === 1 ? 'day' : 'days'})
-                            </p>
-                            <p className="text-xs text-slate-400">
-                              Handover:{' '}
-                              <span className="text-slate-200">
-                                {b.fulfillment_mode === 'pickup'
-                                  ? 'Studio Pickup'
-                                  : `Delivery to ${b.shipping_address || b.listing_city}`}
-                              </span>
-                            </p>
-                          </div>
+                        )}
+                        {b.buyer_gstin && (
+                          <p className="font-mono text-[11px] text-slate-400">
+                            Buyer GSTIN: {b.buyer_gstin}
+                          </p>
                         )}
                       </div>
 
-                      <div className="text-right">
+                      <div className="text-right space-y-0.5">
                         <div className="font-mono text-sm font-bold text-white tabular-nums">
                           {formatINR(b.quote_paise)}
                         </div>
+                        {b.provider_net_paise !== null && (
+                          <div className="font-mono text-[11px] text-emerald-400 tabular-nums">
+                            Your Net (after 2% fee):{' '}
+                            {formatINR(b.provider_net_paise)}
+                          </div>
+                        )}
                         <Link
                           href={`/bookings/${b.id}`}
-                          className="text-xs text-slate-400 hover:text-amber-400 underline"
+                          className="block text-xs text-slate-400 hover:text-amber-400 underline"
                         >
                           {orderType === 'purchase'
-                            ? 'Order details'
-                            : 'Booking details'}
+                            ? 'Order receipt'
+                            : 'Booking receipt'}
                         </Link>
                       </div>
                     </div>
@@ -616,7 +749,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
 
                     {b.dispatch_note && (
                       <div className="rounded-lg border border-sky-500/30 bg-sky-500/10 px-3 py-2 text-xs text-sky-200">
-                        <strong>Dispatch Note:</strong> {b.dispatch_note}
+                        <strong>Pickup Handover Note:</strong> {b.dispatch_note}
                       </div>
                     )}
 
@@ -656,7 +789,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                       </ol>
                     )}
 
-                    {/* Optional Dispatch / Shipping Note Input before Delivery */}
+                    {/* Optional Handover / Serial Verification Note before Pickup */}
                     {((orderType === 'purchase' && b.status === 'requested') ||
                       (orderType === 'rental' &&
                         b.status === 'accepted_confirmed')) && (
@@ -665,14 +798,14 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                           htmlFor={`dispatch-${b.id}`}
                           className="block text-[11px] font-semibold text-slate-400"
                         >
-                          Dispatch / Courier / Serial Verification Note (Optional)
+                          Pickup Bay Readiness & Serial Verification Note (Optional)
                         </label>
                         <Input
                           id={`dispatch-${b.id}`}
                           placeholder={
                             orderType === 'purchase'
-                              ? 'e.g. Dispatched via Studio Courier · Serial verified & COD invoice enclosed'
-                              : 'e.g. Flight case packed · Driver Rahul arriving at 6:30 AM'
+                              ? 'e.g. Inspected by buyer at studio bay · GST invoice & serial verified'
+                              : 'e.g. Pelican cases packed · Ready at front bay from 6:30 AM'
                           }
                           value={dispatchNotes[b.id] || ''}
                           onChange={(e) =>
@@ -696,13 +829,13 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                                 variant="teal"
                                 size="sm"
                                 loading={busyBookingId === `${b.id}-deliver`}
-                                loadingText="Marking Delivered & closing listing…"
+                                loadingText="Releasing payout & closing listing…"
                                 onClick={() =>
                                   handleBookingAction(b, 'deliver')
                                 }
                               >
                                 <PackageCheck className="h-3.5 w-3.5" />
-                                Mark Delivered (COD Collected & Sold)
+                                Mark Picked Up (Release Payout & Sold)
                               </Button>
                               <Button
                                 type="button"
@@ -719,7 +852,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                           {b.status === 'delivered' && (
                             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
                               <CheckCircle2 className="h-4 w-4" />
-                              Delivered · Cash on Delivery Settled
+                              Picked Up & Payout Settled
                             </span>
                           )}
                           {b.status === 'cancelled' && (
@@ -767,13 +900,13 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                                 variant="teal"
                                 size="sm"
                                 loading={busyBookingId === `${b.id}-deliver`}
-                                loadingText="Updating to Delivered…"
+                                loadingText="Updating to Picked Up…"
                                 onClick={() =>
                                   handleBookingAction(b, 'deliver')
                                 }
                               >
-                                <Truck className="h-3.5 w-3.5" />
-                                Update to Delivered
+                                <MapPin className="h-3.5 w-3.5" />
+                                Update to Picked Up (Handed Over)
                               </Button>
                               <span className="text-xs text-emerald-400">
                                 ✓ Dates locked on calendar
@@ -817,7 +950,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                                 }
                               >
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                Mark Completion (Date Ended)
+                                Mark Completion (Release Payout)
                               </Button>
                               <span className="text-[11px] text-slate-400">
                                 Auto-completes after {b.end_date}
@@ -828,7 +961,7 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                           {b.status === 'completed' && (
                             <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
                               <CheckCircle2 className="h-4 w-4" />
-                              Completed
+                              Completed & Payout Released
                             </span>
                           )}
 
@@ -852,38 +985,38 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
             <Card className="p-6 space-y-4 border-emerald-500/25">
               <div className="flex items-center gap-2 text-base font-bold text-white">
                 <PackageCheck className="h-5 w-5 text-emerald-400" />
-                <h2>Direct Sale Fulfillment Rules</h2>
+                <h2>Direct Sale Self-Pickup Rules</h2>
               </div>
               <ul className="space-y-3 text-xs text-slate-300 leading-relaxed">
                 <li className="flex items-start gap-2">
                   <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                   <span>
-                    <strong>No Calendar Dates Needed:</strong> Equipment sales
-                    do not reserve calendar windows or show unavailable dates.
+                    <strong>Self-Pickup Only (No Delivery):</strong> Buyers come
+                    to your verified location to inspect serial numbers and pick
+                    up the equipment.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                   <span>
-                    <strong>Cash on Delivery (COD):</strong> Dispatch to the
-                    buyer&apos;s delivery address and collect Cash on Delivery
-                    after physical inspection.
+                    <strong>Platform Escrow & 2% Split Fee:</strong> Buyers pay
+                    online through SetHouse (2% buyer fee + 2% provider fee = 4%
+                    total, ₹0 membership). Your GSTIN is mandatory on your first
+                    transaction.
                   </span>
                 </li>
                 <li className="flex items-start gap-2">
                   <Check className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-400" />
                   <span>
-                    <strong>Automatic Listing Removal:</strong> As soon as you
-                    click <strong>Mark Delivered</strong>, this listing is
-                    automatically removed from Explore and competing open
-                    requests are closed.
+                    <strong>Automatic Listing Removal:</strong> Once you click{' '}
+                    <strong>Mark Picked Up</strong>, payout releases and this
+                    listing is removed from Explore.
                   </span>
                 </li>
               </ul>
             </Card>
           </section>
         ) : (
-          /* Right 6 Cols: Availability Window & Interactive Calendar (Rentals Only) */
           <section className="space-y-4 lg:col-span-6">
             <div>
               <h2 className="text-lg font-bold text-white flex items-center gap-2">
@@ -898,7 +1031,6 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
             </div>
 
             <Card className="p-6 space-y-5">
-              {/* Availability Window Toggle: All the Time vs Available Till Date */}
               <div className="space-y-3 border-b border-[#1E2633] pb-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-1.5">
@@ -915,7 +1047,10 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                           <Info className="h-3.5 w-3.5" />
                         </button>
                       </PopoverTrigger>
-                      <PopoverContent align="start" className="w-72 text-xs text-slate-300 space-y-2">
+                      <PopoverContent
+                        align="start"
+                        className="w-72 text-xs text-slate-300 space-y-2"
+                      >
                         <p className="font-semibold text-white">
                           Calendar Sync Rules
                         </p>
@@ -989,7 +1124,6 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                 )}
               </div>
 
-              {/* Interactive Calendar */}
               <AvailabilityCalendar
                 mode="edit"
                 availabilityMode={listing.availability_mode}
@@ -999,7 +1133,6 @@ export function OwnerListingWorkspace({ listingId }: { listingId: string }) {
                 onToggleBlockDate={handleToggleBlockDate}
               />
 
-              {/* Summary of Blocked (In-between off) and Booked Dates */}
               <div className="grid gap-4 border-t border-[#1E2633] pt-4 sm:grid-cols-2">
                 <div className="space-y-2">
                   <h3 className="text-xs font-semibold text-slate-300">

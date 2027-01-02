@@ -13,18 +13,22 @@ import {
   ShieldCheck,
   MapPin,
   Settings,
-  Truck,
-  Banknote,
   PackageCheck,
   ChevronLeft,
   ChevronRight,
   Camera,
+  CreditCard,
+  FileCheck2,
+  Video,
+  UserCheck,
 } from 'lucide-react';
 import {
   ListingRecord,
-  FulfillmentMode,
+  PaymentChannel,
   formatINR,
   calculateDaysBetween,
+  calculateBookingQuoteBreakdown,
+  validateGSTIN,
 } from '@/lib/rules';
 import { PRICE_UNIT_LABELS } from '@/lib/taxonomy';
 import { ListingCoverVisual } from '@/components/listing-card';
@@ -37,14 +41,22 @@ import { Button } from '@/components/ui/button';
 import { Card } from '@/components/ui/card';
 import { Input } from '@/components/ui/input';
 import { Textarea } from '@/components/ui/textarea';
+import { Badge } from '@/components/ui/badge';
 import { Skeleton } from '@/components/ui/skeleton';
 import { useApp } from '@/components/app-provider';
+
+const PAYMENT_CHANNELS: { id: PaymentChannel; label: string; hint: string }[] = [
+  { id: 'upi', label: 'UPI / QR', hint: 'Instant' },
+  { id: 'card', label: 'Card', hint: 'Visa / RuPay' },
+  { id: 'netbanking', label: 'NetBanking', hint: 'NEFT / Bank' },
+];
 
 export default function ListingDetailPage() {
   const params = useParams<{ id: string }>();
   const id = params?.id || '';
   const router = useRouter();
-  const { toast, startLoader, stopLoader, currentUser } = useApp();
+  const { toast, startLoader, stopLoader, currentUser, refreshProfile } =
+    useApp();
 
   const [listing, setListing] = useState<ListingRecord | null>(null);
   const [shortlisted, setShortlisted] = useState<boolean>(false);
@@ -55,9 +67,10 @@ export default function ListingDetailPage() {
     start: '',
     end: '',
   });
-  const [fulfillmentMode, setFulfillmentMode] =
-    useState<FulfillmentMode>('delivery');
-  const [shippingAddress, setShippingAddress] = useState<string>('');
+  const [paymentChannel, setPaymentChannel] = useState<PaymentChannel>('upi');
+  const [buyerGstin, setBuyerGstin] = useState<string>(
+    currentUser.gstNumber || ''
+  );
   const [brief, setBrief] = useState<string>('');
   const [bookingError, setBookingError] = useState<string>('');
   const [submittingBooking, setSubmittingBooking] = useState<boolean>(false);
@@ -141,32 +154,27 @@ export default function ListingDetailPage() {
 
     const isPurchase = listing.kind === 'equipment_sale';
 
-    if (isPurchase) {
-      if (!shippingAddress.trim()) {
-        setBookingError(
-          'Please enter a delivery address for Cash on Delivery shipping.'
-        );
-        return;
-      }
-    } else {
-      if (!range.start) {
-        setBookingError(
-          'Please pick any available date or date range on the calendar to book.'
-        );
-        return;
-      }
-      if (fulfillmentMode === 'delivery' && !shippingAddress.trim()) {
-        setBookingError(
-          'Please enter a shoot/delivery address or switch fulfillment to Studio Pickup.'
-        );
-        return;
-      }
+    if (!isPurchase && !range.start) {
+      setBookingError(
+        'Please pick any available date or date range on the calendar to book.'
+      );
+      return;
+    }
+
+    const effectiveGst = currentUser.gstNumber || buyerGstin;
+    const gstCheck = validateGSTIN(effectiveGst);
+    if (!gstCheck.valid) {
+      setBookingError(
+        gstCheck.error ||
+          'Enter your valid 15-character GSTIN (mandatory on first transaction).'
+      );
+      return;
     }
 
     if (!brief.trim()) {
       setBookingError(
         isPurchase
-          ? 'Please add a short inspection or courier note.'
+          ? 'Please add a short inspection or self-pickup schedule note.'
           : 'Please add a brief or call sheet note for the provider.'
       );
       return;
@@ -184,21 +192,24 @@ export default function ListingDetailPage() {
           listing_id: listing.id,
           start_date: isPurchase ? undefined : range.start,
           end_date: isPurchase ? undefined : range.end || range.start,
-          fulfillment_mode: isPurchase ? 'delivery' : fulfillmentMode,
-          shipping_address:
-            isPurchase || fulfillmentMode === 'delivery'
-              ? shippingAddress.trim()
-              : null,
+          payment_channel: paymentChannel,
+          buyer_gstin: gstCheck.value,
           brief:
             brief.trim() ||
             (isPurchase
-              ? `Purchase Book Request (Cash on Delivery) for ${listing.title}.`
-              : `Shoot booking inquiry for ${listing.title} in ${listing.city}.`),
+              ? `Self-pickup purchase request for ${listing.title}.`
+              : `Self-pickup booking for ${listing.title} in ${listing.city}.`),
           customer_name: `${currentUser.name} (${currentUser.studioName})`,
         }),
       });
       const data = await res.json();
       if (!res.ok) {
+        if (res.status === 401) {
+          toast('Please sign in to place your booking or purchase.', 'info');
+          stopLoader();
+          router.push('/login');
+          return;
+        }
         throw new Error(
           data.detail ||
             (isPurchase
@@ -207,10 +218,11 @@ export default function ListingDetailPage() {
         );
       }
 
+      refreshProfile();
       toast(
         isPurchase
-          ? 'Book Request (COD) sent! Redirecting to your order status…'
-          : 'Booking request sent! Redirecting to your booking status…'
+          ? 'Purchase paid to escrow! Coordinate self-pickup with the seller.'
+          : 'Booking paid to escrow! Redirecting to your booking status…'
       );
       router.push(`/bookings/${data.id}`);
     } catch (err) {
@@ -247,7 +259,7 @@ export default function ListingDetailPage() {
           This listing is not available
         </h1>
         <p className="text-sm text-slate-400">
-          It may have been sold, delivered, or removed by its provider.
+          It may have been sold, picked up, or removed by its provider.
         </p>
         <Link href="/">
           <Button>Explore SetHouse Listings</Button>
@@ -261,12 +273,21 @@ export default function ListingDetailPage() {
   const shootDays = range.start
     ? calculateDaysBetween(range.start, range.end || range.start)
     : 1;
-  const estimatedPaise =
+  const estimatedBasePaise =
     listing.price_paise !== null
       ? isForSale
         ? listing.price_paise
         : listing.price_paise * shootDays
       : null;
+  const breakdown =
+    estimatedBasePaise !== null
+      ? calculateBookingQuoteBreakdown(estimatedBasePaise)
+      : null;
+  const pickupLocation =
+    listing.pickup_address ||
+    listing.owner_verification?.pickup_address ||
+    listing.city;
+  const ownerVer = listing.owner_verification;
 
   return (
     <div className="space-y-6">
@@ -279,13 +300,13 @@ export default function ListingDetailPage() {
           Back to Explore
         </Link>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {isMyListing && (
             <Link href={`/${listing.owner_slug}/listing/${listing.id}`}>
               <Button type="button" variant="secondary" size="sm">
                 <Settings className="h-3.5 w-3.5" />
                 {isForSale
-                  ? 'Manage Purchase Requests'
+                  ? 'Manage Pickup Requests'
                   : 'Manage My Listing & Requests'}
               </Button>
             </Link>
@@ -308,8 +329,8 @@ export default function ListingDetailPage() {
         </div>
       </div>
 
-      <div className="grid gap-8 lg:grid-cols-[1fr_380px]">
-        {/* Left Column: Multi-Photo Gallery, Details, Specs, and Rental Calendar OR COD Purchase Workflow */}
+      <div className="grid gap-8 lg:grid-cols-[1fr_390px]">
+        {/* Left Column: Multi-Photo Gallery, Details, Provider Auth Proof, Specs & Purchase/Rental Section */}
         <div className="min-w-0 space-y-6">
           {(() => {
             const galleryPhotos = (listing.media || [])
@@ -426,14 +447,14 @@ export default function ListingDetailPage() {
               <span aria-hidden="true">·</span>
               <span className="inline-flex items-center gap-1 text-slate-300">
                 <MapPin className="h-3.5 w-3.5 text-slate-400" />
-                {listing.city}
+                Self-Pickup in {listing.city}
               </span>
-              {listing.verified_until && (
+              {(listing.verified_until || ownerVer?.verified) && (
                 <>
                   <span aria-hidden="true">·</span>
                   <span className="inline-flex items-center gap-1 font-medium text-emerald-400">
                     <ShieldCheck className="h-3.5 w-3.5" />
-                    SetHouse Verified
+                    Verified Provider
                   </span>
                 </>
               )}
@@ -496,33 +517,129 @@ export default function ListingDetailPage() {
             )}
           </Card>
 
+          {/* Provider Authentication: About Bio, Pickup Location, Verification Photos & Walkthrough Video */}
+          <Card className="p-6 space-y-4 border-[#242E3D]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-base font-bold text-white">
+                <UserCheck className="h-5 w-5 text-emerald-400" />
+                <h2>Provider Authentication & Self-Pickup Bay</h2>
+              </div>
+              {ownerVer?.verified && (
+                <Badge variant="emerald">Verified Photos & Video</Badge>
+              )}
+            </div>
+
+            <div className="rounded-lg border border-[#1E2633] bg-[#0A0D12] p-4 space-y-2 text-xs">
+              <div className="flex items-start gap-2">
+                <MapPin className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-semibold text-white">
+                    Self-Pickup Location (No Delivery)
+                  </div>
+                  <p className="text-slate-300 mt-0.5">{pickupLocation}</p>
+                </div>
+              </div>
+            </div>
+
+            {ownerVer?.about_bio && (
+              <div className="space-y-1">
+                <h3 className="text-xs font-semibold text-slate-400">
+                  About {ownerVer.studio_name || listing.owner_name}
+                </h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {ownerVer.about_bio}
+                </p>
+              </div>
+            )}
+
+            {ownerVer &&
+              (ownerVer.verification_photos.length > 0 ||
+                ownerVer.verification_video) && (
+                <div className="grid gap-4 sm:grid-cols-2 border-t border-[#1E2633] pt-4">
+                  {ownerVer.verification_photos.length > 0 && (
+                    <div className="space-y-2">
+                      <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                        <Camera className="h-3.5 w-3.5 text-amber-400" />
+                        Provider Studio / Bay Photos
+                      </span>
+                      <div className="grid grid-cols-2 gap-2">
+                        {ownerVer.verification_photos.slice(0, 4).map((p, i) => (
+                          <div
+                            key={`${p.url}-${i}`}
+                            className="aspect-[4/3] overflow-hidden rounded-lg border border-[#242E3D]"
+                          >
+                            <CloudinaryPhoto
+                              src={p.url}
+                              alt={p.caption || `Studio proof ${i + 1}`}
+                              width={300}
+                              height={225}
+                              className="h-full w-full object-cover"
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {ownerVer.verification_video && (
+                    <div className="space-y-2">
+                      <span className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                        <Video className="h-3.5 w-3.5 text-emerald-400" />
+                        Provider Walkthrough Video
+                      </span>
+                      <div className="overflow-hidden rounded-lg border border-[#242E3D] bg-[#070A0E]">
+                        {ownerVer.verification_video.url.startsWith('https://') ? (
+                          <video
+                            src={ownerVer.verification_video.url}
+                            controls
+                            playsInline
+                            className="aspect-video w-full object-cover"
+                          />
+                        ) : (
+                          <div className="p-3 text-xs text-slate-300 flex items-center gap-2">
+                            <Video className="h-4 w-4 text-emerald-400 shrink-0" />
+                            <span>
+                              {ownerVer.verification_video.caption ||
+                                'Verified studio walkthrough uploaded'}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+          </Card>
+
           {isForSale ? (
             <Card className="p-6 space-y-4 border-emerald-500/25">
               <div className="flex items-center gap-2 text-base font-bold text-white">
                 <PackageCheck className="h-5 w-5 text-emerald-400" />
-                <h2>Direct Equipment Purchase · Cash on Delivery Flow</h2>
+                <h2>Direct Equipment Purchase · Self-Pickup & Escrow Flow</h2>
               </div>
               <p className="text-xs text-slate-400 leading-relaxed">
-                No calendar or rental dates needed for equipment purchases. Your
-                order follows a direct 2-step Cash on Delivery process:
+                No calendar or shipping needed. SetHouse holds your online
+                payment in escrow until you inspect the serial numbers and pick
+                up the gear directly from the seller:
               </p>
               <div className="grid gap-3 sm:grid-cols-2">
                 <div className="rounded-lg border border-[#1E2633] bg-[#0A0D12] p-4 space-y-1">
                   <div className="text-xs font-bold text-amber-400">
-                    1. Book Request (COD)
+                    1. Book Request & Pay Online
                   </div>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Submit your delivery address and inspection note. The seller
-                    verifies serial numbers and dispatches the kit.
+                    Enter your GSTIN (mandatory on first transaction) and pay
+                    securely on SetHouse (+2% buyer fee, ₹0 membership).
                   </p>
                 </div>
                 <div className="rounded-lg border border-[#1E2633] bg-[#0A0D12] p-4 space-y-1">
                   <div className="text-xs font-bold text-emerald-400">
-                    2. Delivered & Settled
+                    2. Picked Up & Settled
                   </div>
                   <p className="text-xs text-slate-300 leading-relaxed">
-                    Pay Cash on Delivery after inspecting the item on arrival.
-                    Once marked Delivered, this listing is automatically removed.
+                    Inspect and pick up at the seller&apos;s location. Once
+                    marked Picked Up, escrow releases to the seller and this
+                    listing is auto-removed.
                   </p>
                 </div>
               </div>
@@ -533,11 +650,11 @@ export default function ListingDetailPage() {
                 <div>
                   <h2 className="text-base font-bold text-white flex items-center gap-2">
                     <Calendar className="h-4 w-4 text-amber-400" />
-                    Pick Shoot Dates to Book
+                    Pick Shoot Dates for Self-Pickup
                   </h2>
                   <p className="text-xs text-slate-400 mt-0.5">
-                    Pick any available single date or click a start and end date
-                    across any month. Confirmed bookings are shown in blue.
+                    Pick any available single date or date range across any
+                    month. Confirmed bookings are shown in blue.
                   </p>
                 </div>
               </div>
@@ -564,7 +681,7 @@ export default function ListingDetailPage() {
           )}
         </div>
 
-        {/* Right Column: Purchase Request OR Rental Booking Module */}
+        {/* Right Column: SetHouse Platform Payment Checkout & Self-Pickup Request */}
         <aside className="space-y-4 lg:sticky lg:top-24 lg:self-start">
           <Card className="p-6 space-y-5 border-[#263144] shadow-xl">
             <div className="flex items-baseline justify-between border-b border-[#1E2633] pb-4">
@@ -575,14 +692,14 @@ export default function ListingDetailPage() {
                 {listing.price_paise !== null && (
                   <div className="text-xs text-slate-400">
                     {isForSale
-                      ? 'Purchase price · Cash on Delivery'
+                      ? 'Purchase price · Self-Pickup'
                       : `Base rate ${PRICE_UNIT_LABELS[listing.price_unit]}`}
                   </div>
                 )}
               </div>
               <span className="text-xs font-medium text-emerald-400">
                 {isForSale
-                  ? 'Available · COD'
+                  ? 'Self-Pickup Only'
                   : listing.availability_mode === 'until_date' &&
                       listing.available_until
                     ? `Open till ${listing.available_until}`
@@ -591,130 +708,150 @@ export default function ListingDetailPage() {
             </div>
 
             <form onSubmit={handleOrderSubmit} className="space-y-4">
-              {isForSale ? (
-                <div className="rounded-lg border border-emerald-500/30 bg-[#0A0D12] p-3.5 space-y-2">
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
-                      <Banknote className="h-3.5 w-3.5" />
-                      Cash on Delivery (COD)
-                    </span>
-                    <span className="font-mono text-slate-300 capitalize">
-                      {listing.condition || 'Inspected'}
-                    </span>
-                  </div>
-                  <div className="flex items-center justify-between border-t border-[#1E2633] pt-2 text-xs">
-                    <span className="text-slate-400">Payable on delivery</span>
-                    <span className="font-mono font-bold text-white tabular-nums">
-                      {formatINR(estimatedPaise)}
-                    </span>
-                  </div>
+              {/* Self-Pickup Notice */}
+              <div className="rounded-lg border border-[#242E3D] bg-[#0A0D12] p-3.5 space-y-1.5 text-xs">
+                <div className="flex items-center gap-1.5 font-semibold text-amber-400">
+                  <MapPin className="h-3.5 w-3.5 shrink-0" />
+                  Self-Pickup at Provider Location (No Delivery)
                 </div>
-              ) : (
-                <>
-                  <div className="rounded-lg border border-[#242E3D] bg-[#0A0D12] p-3.5 space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-medium text-slate-400">
-                        Selected Shoot Dates
-                      </span>
-                      {range.start && (
-                        <button
-                          type="button"
-                          onClick={() => setRange({ start: '', end: '' })}
-                          className="text-amber-400 hover:underline cursor-pointer"
-                        >
-                          Clear dates
-                        </button>
-                      )}
-                    </div>
+                <p className="text-slate-300 leading-relaxed">{pickupLocation}</p>
+              </div>
 
-                    {range.start ? (
-                      <div className="flex items-center justify-between font-mono text-xs text-white tabular-nums">
-                        <span>
-                          {range.start} → {range.end || range.start}
-                        </span>
-                        <span className="text-amber-400 font-semibold">
-                          {shootDays} {shootDays === 1 ? 'day' : 'days'}
-                        </span>
-                      </div>
-                    ) : (
-                      <div className="flex justify-end">
-                        <button
-                          type="button"
-                          onClick={handlePickDate}
-                          className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer"
-                        >
-                          Pick date
-                        </button>
-                      </div>
-                    )}
-
-                    {range.start && estimatedPaise !== null && (
-                      <div className="flex items-center justify-between border-t border-[#1E2633] pt-2 text-xs">
-                        <span className="text-slate-400">
-                          COD Total ({shootDays}d)
-                        </span>
-                        <span className="font-mono font-bold text-emerald-400 tabular-nums">
-                          {formatINR(estimatedPaise)}
-                        </span>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Handover / Shipping Preference for Rentals */}
-                  <div className="space-y-2">
-                    <span className="block text-xs font-semibold text-slate-300">
-                      Handover & Cash on Delivery
+              {!isForSale && (
+                <div className="rounded-lg border border-[#242E3D] bg-[#0A0D12] p-3.5 space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-medium text-slate-400">
+                      Selected Shoot Dates
                     </span>
-                    <div className="grid grid-cols-2 gap-2">
+                    {range.start && (
                       <button
                         type="button"
-                        onClick={() => setFulfillmentMode('delivery')}
-                        className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                          fulfillmentMode === 'delivery'
-                            ? 'border-amber-500 bg-amber-500/15 text-amber-300'
-                            : 'border-[#242E3D] bg-[#0A0D12] text-slate-400 hover:text-slate-200'
-                        }`}
+                        onClick={() => setRange({ start: '', end: '' })}
+                        className="text-amber-400 hover:underline cursor-pointer"
                       >
-                        <Truck className="h-3.5 w-3.5" />
-                        Set Delivery
+                        Clear dates
                       </button>
+                    )}
+                  </div>
+
+                  {range.start ? (
+                    <div className="flex items-center justify-between font-mono text-xs text-white tabular-nums">
+                      <span>
+                        {range.start} → {range.end || range.start}
+                      </span>
+                      <span className="text-amber-400 font-semibold">
+                        {shootDays} {shootDays === 1 ? 'day' : 'days'}
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="flex justify-end">
                       <button
                         type="button"
-                        onClick={() => setFulfillmentMode('pickup')}
-                        className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-colors cursor-pointer ${
-                          fulfillmentMode === 'pickup'
-                            ? 'border-amber-500 bg-amber-500/15 text-amber-300'
-                            : 'border-[#242E3D] bg-[#0A0D12] text-slate-400 hover:text-slate-200'
-                        }`}
+                        onClick={handlePickDate}
+                        className="text-xs font-semibold text-amber-400 hover:underline cursor-pointer"
                       >
-                        <MapPin className="h-3.5 w-3.5" />
-                        Studio Pickup
+                        Pick dates on calendar
                       </button>
                     </div>
-                  </div>
-                </>
+                  )}
+                </div>
               )}
 
-              {/* Shipping / Delivery Address */}
-              {(isForSale || fulfillmentMode === 'delivery') && (
+              {/* Platform Payment Breakdown (2% Buyer + 2% Provider = 4% Total, Free Membership) */}
+              <div className="rounded-lg border border-emerald-500/30 bg-[#0A0D12] p-3.5 space-y-2 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-semibold text-emerald-400">
+                    <CreditCard className="h-3.5 w-3.5" />
+                    SetHouse Platform Checkout
+                  </span>
+                  <span className="font-mono text-[11px] text-slate-400">
+                    Membership ₹0
+                  </span>
+                </div>
+
+                {estimatedBasePaise !== null && breakdown && (
+                  <div className="space-y-1.5 border-t border-[#1E2633] pt-2 font-mono tabular-nums">
+                    <div className="flex items-center justify-between text-slate-300">
+                      <span className="font-sans">
+                        {isForSale
+                          ? 'Equipment price'
+                          : `Rental quote (${shootDays}d)`}
+                      </span>
+                      <span>{formatINR(breakdown.quote_paise)}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-slate-300">
+                      <span className="font-sans">
+                        SetHouse buyer fee (2%)
+                      </span>
+                      <span>+{formatINR(breakdown.hirer_fee_paise)}</span>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-[#1E2633] pt-1.5 text-sm font-bold text-white">
+                      <span className="font-sans">Total Payable Online</span>
+                      <span className="text-emerald-400">
+                        {formatINR(breakdown.total_payable_paise)}
+                      </span>
+                    </div>
+                    <p className="font-sans text-[10px] text-slate-500 pt-0.5">
+                      4% marketplace fee split evenly: 2% buyer + 2% provider.
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Payment Method Selector */}
+              <div className="space-y-2">
+                <span className="block text-xs font-semibold text-slate-300">
+                  Pay Through SetHouse
+                </span>
+                <div className="grid grid-cols-3 gap-2">
+                  {PAYMENT_CHANNELS.map((ch) => (
+                    <button
+                      key={ch.id}
+                      type="button"
+                      onClick={() => setPaymentChannel(ch.id)}
+                      className={`rounded-lg border px-2.5 py-2 text-center transition-colors cursor-pointer ${
+                        paymentChannel === ch.id
+                          ? 'border-amber-500 bg-amber-500/15 text-amber-300'
+                          : 'border-[#242E3D] bg-[#0A0D12] text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <div className="text-xs font-bold">{ch.label}</div>
+                      <div className="text-[10px] opacity-80">{ch.hint}</div>
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {/* Mandatory GSTIN on First Transaction */}
+              {currentUser.gstNumber ? (
+                <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-xs text-emerald-200 flex items-center justify-between">
+                  <span className="inline-flex items-center gap-1.5 font-medium">
+                    <FileCheck2 className="h-3.5 w-3.5 text-emerald-400" />
+                    GSTIN verified
+                  </span>
+                  <span className="font-mono font-bold">
+                    {currentUser.gstNumber}
+                  </span>
+                </div>
+              ) : (
                 <div>
                   <label
-                    htmlFor="shipping-address"
+                    htmlFor="buyer-gstin"
                     className="mb-1.5 block text-xs font-semibold text-slate-300"
                   >
-                    {isForSale
-                      ? 'Delivery Address (Required for COD)'
-                      : 'Set / Delivery Address'}
+                    GST Number (GSTIN — Mandatory on first transaction)
                   </label>
                   <Input
-                    id="shipping-address"
+                    id="buyer-gstin"
                     required
-                    placeholder="Studio / Production office / Shoot location address"
-                    value={shippingAddress}
+                    maxLength={15}
+                    placeholder="e.g. 27AABCU9603R1ZM"
+                    value={buyerGstin}
                     onChange={(e) => {
-                      setShippingAddress(e.target.value);
+                      setBuyerGstin(e.target.value.toUpperCase());
                       setBookingError('');
                     }}
+                    className="font-mono uppercase"
                   />
                 </div>
               )}
@@ -726,8 +863,8 @@ export default function ListingDetailPage() {
                     className="text-xs font-semibold text-slate-300"
                   >
                     {isForSale
-                      ? 'Buyer Notes & Inspection Instructions'
-                      : 'Project Brief & Call Sheet Notes'}
+                      ? 'Pickup Slot & Inspection Notes'
+                      : 'Project Brief & Pickup Notes'}
                   </label>
                 </div>
                 <Textarea
@@ -736,13 +873,12 @@ export default function ListingDetailPage() {
                   required
                   placeholder={
                     isForSale
-                      ? 'Bayonet mount preference, courier contact name, or physical inspection note…'
-                      : 'Shoot type, location, call time, pickup or delivery requirements…'
+                      ? 'Preferred pickup time at seller bay, technician name for serial check…'
+                      : 'Shoot type, call time, pickup window & crew contact…'
                   }
                   value={brief}
                   onChange={(e) => setBrief(e.target.value)}
                 />
-
               </div>
 
               {bookingError && (
@@ -762,18 +898,20 @@ export default function ListingDetailPage() {
                 loading={submittingBooking}
                 loadingText={
                   isForSale
-                    ? 'Sending purchase request…'
-                    : 'Sending booking request…'
+                    ? 'Processing platform payment…'
+                    : 'Submitting booking & escrow…'
                 }
                 className="w-full"
               >
-                {isForSale ? 'Request Purchase (COD)' : 'Request Booking (COD)'}
+                {isForSale
+                  ? 'Pay Online & Request Self-Pickup'
+                  : 'Pay Online & Request Booking'}
               </Button>
 
               <p className="text-center text-[11px] text-slate-500 leading-relaxed">
                 {isForSale
-                  ? 'Cash on Delivery only. Once the seller delivers this equipment and collects COD, the listing is automatically removed.'
-                  : 'Cash on Delivery settled at handover. Once the provider accepts & confirms, dates lock on the calendar and auto-complete after your shoot ends.'}
+                  ? 'Payment stays in SetHouse escrow until you pick up at the provider location. Once marked Picked Up, the listing is automatically removed.'
+                  : 'Payment stays in SetHouse escrow and releases after shoot completion. Self-pickup at the provider bay.'}
               </p>
             </form>
           </Card>

@@ -64,10 +64,10 @@ const POPULAR_SUGGESTIONS: Array<{
     sublabel: 'Shoot locations',
   },
   {
-    label: 'Used & new gear for purchase (COD)',
+    label: 'Used & new gear for purchase (Self-Pickup)',
     query: '',
     kind: 'equipment_sale',
-    sublabel: 'Equipment for sale · Direct COD',
+    sublabel: 'Equipment for sale · Platform Escrow & Self-Pickup',
   },
 ];
 
@@ -151,14 +151,14 @@ export function SearchCombobox({
 
       <PopoverContent
         align="start"
-        sideOffset={8}
+        sideOffset={10}
         onOpenAutoFocus={(e) => e.preventDefault()}
         onInteractOutside={(e) => {
           if (containerRef.current?.contains(e.target as Node)) {
             e.preventDefault();
           }
         }}
-        className="w-[min(calc(100vw-2rem),480px)] p-0"
+        className="w-[min(calc(100vw-1.5rem),max(320px,var(--radix-popover-trigger-width,480px)))] p-0"
       >
         <Command shouldFilter={false}>
           <CommandList id={listboxId}>

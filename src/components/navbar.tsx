@@ -258,22 +258,22 @@ export function Footer() {
 
           <div>
             <h2 className="text-sm font-semibold text-slate-200">
-              Production Network
+              Marketplace Model
             </h2>
             <p className="mt-3 text-xs text-slate-400 leading-relaxed">
-              Explore and book cinema gear and studios as a hirer, or manage
-              your own equipment listings, availability calendars, and incoming
-              booking requests from My Account.
+              Free membership (₹0). 4% transaction fee split evenly (2% buyer +
+              2% provider), verified studio photos &amp; walkthrough video on
+              signup, GSTIN on first transaction, self-pickup at provider bays.
             </p>
           </div>
         </div>
 
         <div className="mt-8 border-t border-[#1E2633] pt-6 text-xs text-slate-500 flex flex-wrap items-center justify-between gap-4">
           <span>
-            © 2026 SetHouse India. Connects independent production vendors, crew
+            © 2026 SetHouse India. Connecting verified production vendors, crew
             and producers.
           </span>
-          <span>Production Marketplace Prototype</span>
+          <span>Self-Pickup Marketplace · Platform Escrow</span>
         </div>
       </div>
     </footer>

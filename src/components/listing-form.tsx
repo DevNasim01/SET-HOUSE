@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { motion } from 'motion/react';
+import Link from 'next/link';
 import {
   Check,
   Plus,
@@ -10,6 +11,8 @@ import {
   Calendar,
   ImagePlus,
   Star,
+  MapPin,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   KINDS,
@@ -54,13 +57,16 @@ export function ListingForm({ listingId }: { listingId?: string }) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const photoSeqRef = useRef<number>(0);
   const previewUrlsRef = useRef<Set<string>>(new Set());
-  const { toast, startLoader, stopLoader, currentUser } = useApp();
+  const { toast, startLoader, stopLoader, currentUser, isAuthenticated, clerkEnabled } = useApp();
 
   const [kind, setKind] = useState<ListingKind>('equipment_hire');
   const [category, setCategory] = useState<string>('cinema-camera');
   const [title, setTitle] = useState<string>('');
   const [description, setDescription] = useState<string>('');
   const [city, setCity] = useState<string>('Mumbai');
+  const [pickupAddress, setPickupAddress] = useState<string>(
+    currentUser.pickupAddress || ''
+  );
   const [priceRupees, setPriceRupees] = useState<string>('');
   const [priceUnit, setPriceUnit] = useState<PriceUnit>('day');
   const [condition, setCondition] = useState<'new' | 'used'>('used');
@@ -122,6 +128,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
         setTitle(l.title);
         setDescription(l.description);
         setCity(l.city);
+        setPickupAddress((prev) => l.pickup_address || prev || '');
         setPriceRupees(
           l.price_paise !== null ? String(Math.round(l.price_paise / 100)) : ''
         );
@@ -367,6 +374,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
         title: title.trim(),
         description: description.trim(),
         city: city.trim(),
+        pickup_address: pickupAddress.trim() || currentUser.pickupAddress || city.trim(),
         price_rupees:
           priceRupees.trim() === '' ? null : Math.round(Number(priceRupees)),
         price_unit: isSale ? 'item' : priceUnit,
@@ -468,6 +476,30 @@ export function ListingForm({ listingId }: { listingId?: string }) {
   return (
     <div className="grid gap-8 lg:grid-cols-[1fr_360px]">
       <div className="space-y-6">
+        {clerkEnabled &&
+          isAuthenticated &&
+          currentUser.verificationStatus !== 'verified' && (
+            <Card className="border-amber-500/40 bg-amber-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-start gap-2.5 text-xs text-amber-100">
+                <AlertTriangle className="h-4 w-4 text-amber-400 shrink-0 mt-0.5" />
+                <div>
+                  <div className="font-bold text-amber-300">
+                    Provider Verification Required Before Publishing
+                  </div>
+                  <p className="text-amber-100/90 mt-0.5">
+                    Upload studio verification photos, a walkthrough video, your
+                    self-pickup address, and bio in My Account first.
+                  </p>
+                </div>
+              </div>
+              <Link href="/account?onboarding=1#verification">
+                <Button size="sm" variant="default">
+                  Complete Verification
+                </Button>
+              </Link>
+            </Card>
+          )}
+
         <form onSubmit={handleSubmit} className="space-y-6">
           {error && (
             <motion.div
@@ -671,7 +703,7 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                   placeholder={
                     kind === 'location' || kind === 'facility'
                       ? 'Floor dimensions, power load (63A/125A), soundproofing, crew parking, permissions, recce terms…'
-                      : 'Complete list of included accessories, lenses, batteries, attendant availability, pickup/delivery terms…'
+                      : 'Complete list of included accessories, lenses, batteries, serial condition, and self-pickup inspection hours…'
                   }
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
@@ -692,6 +724,22 @@ export function ListingForm({ listingId }: { listingId?: string }) {
                   value={city}
                   placeholder="Select city"
                   onChange={setCity}
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label
+                  htmlFor="pickup-address"
+                  className="mb-1.5 block text-xs font-semibold text-slate-300 flex items-center gap-1.5"
+                >
+                  <MapPin className="h-3.5 w-3.5 text-amber-400" />
+                  Self-Pickup Address (No delivery — buyers/hirers collect here)
+                </label>
+                <Input
+                  id="pickup-address"
+                  placeholder="e.g. Plot 18, Veera Desai Industrial Estate, Andheri West, Mumbai"
+                  value={pickupAddress}
+                  onChange={(e) => setPickupAddress(e.target.value)}
                 />
               </div>
 
@@ -768,14 +816,16 @@ export function ListingForm({ listingId }: { listingId?: string }) {
               <div className="border-t border-[#1E2633] pt-5">
                 <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-4 text-xs text-slate-200 space-y-1">
                   <div className="font-bold text-emerald-300">
-                    Direct Equipment Purchase · Cash on Delivery (No Calendar
-                    Required)
+                    Direct Equipment Purchase · Self-Pickup & Platform Escrow (No
+                    Calendar Needed)
                   </div>
                   <p className="text-slate-300 leading-relaxed">
-                    Buyers submit a <strong>Book Request (COD)</strong> with
-                    their delivery address. Once you mark the item{' '}
-                    <strong>Delivered</strong> after cash handover, this listing
-                    is automatically removed from the marketplace.
+                    There is no delivery. Buyers place an on-platform{' '}
+                    <strong>Book Request</strong> (4% marketplace fee split
+                    evenly: 2% buyer + 2% provider, ₹0 membership). Once they
+                    inspect and pick up at your location and you mark{' '}
+                    <strong>Picked Up &amp; Settled</strong>, payout releases
+                    and this listing is automatically removed.
                   </p>
                 </div>
               </div>

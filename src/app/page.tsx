@@ -70,7 +70,7 @@ const HIGHLIGHTS = [
   },
   {
     title: 'Buy & sell production gear',
-    text: 'Inspected cinema lenses, camera bodies and grip packages directly from working rental houses.',
+    text: 'Verified cinema lenses, camera bodies and grip from working rental houses — free membership, 2%+2% platform fee, self-pickup.',
     q: 'Lenses',
     gradient: 'from-orange-500/20 via-[#131A26] to-[#11161F]',
   },
@@ -542,7 +542,7 @@ function HomeContent() {
                 <SelectTrigger
                   id="sort-select"
                   aria-label="Sort listings"
-                  className="h-9 w-[170px] bg-[#11161F] text-xs font-medium"
+                  className="h-9 w-[178px] bg-[#11161F] text-xs font-medium"
                 >
                   <div className="flex min-w-0 items-center gap-1.5 truncate">
                     <ArrowUpDown className="h-3.5 w-3.5 text-slate-400 shrink-0" />
@@ -579,9 +579,10 @@ function HomeContent() {
 
               <PopoverContent
                 align="start"
-                className="w-[min(calc(100vw-2rem),460px)] p-5 space-y-4"
+                sideOffset={8}
+                className="w-[min(calc(100vw-1.5rem),460px)] p-5 space-y-4"
               >
-                <div className="flex items-center justify-between border-b border-[#1E2633] pb-3">
+                <div className="flex items-start justify-between gap-3 border-b border-[#1E2633] pb-3">
                   <div>
                     <h2 className="text-sm font-bold text-white">
                       Filter Listings
@@ -594,7 +595,7 @@ function HomeContent() {
                     <button
                       type="button"
                       onClick={handleClearAll}
-                      className="text-xs font-medium text-amber-400 hover:underline cursor-pointer"
+                      className="shrink-0 text-xs font-medium text-amber-400 hover:underline cursor-pointer"
                     >
                       Reset all
                     </button>
@@ -688,12 +689,12 @@ function HomeContent() {
                   </div>
                 </div>
 
-                <label className="flex items-center gap-2.5 pt-1 text-sm text-slate-200 cursor-pointer">
+                <label className="flex items-center gap-2.5 pt-1 text-sm text-slate-200 cursor-pointer select-none">
                   <input
                     type="checkbox"
                     checked={verifiedOnly}
                     onChange={(e) => setVerifiedOnly(e.target.checked)}
-                    className="h-4 w-4 rounded accent-emerald-500"
+                    className="h-4 w-4 appearance-none rounded border border-[#2C3849] bg-[#0D1118] checked:border-emerald-500 checked:bg-emerald-500 checked:bg-[url('data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2016%2016%22%20fill%3D%22none%22%20stroke%3D%22%230A0D12%22%20stroke-width%3D%222.5%22%20stroke-linecap%3D%22round%22%20stroke-linejoin%3D%22round%22%3E%3Cpolyline%20points%3D%223.5%208.5%206.5%2011.5%2012.5%204.5%22%2F%3E%3C%2Fsvg%3E')] bg-center bg-no-repeat transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-500/60 cursor-pointer"
                   />
                   <span>SetHouse Verified listings only</span>
                 </label>

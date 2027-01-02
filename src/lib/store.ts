@@ -4,12 +4,15 @@ import { deleteCloudinaryImages, getPublicCloudName } from './cloudinary';
 import type { Db } from 'mongodb';
 import {
   ListingRecord,
+  ListingMediaItem,
   BookingRecord,
   NewListingInput,
   ListingFilterParams,
   BookingActionType,
   AvailabilityMode,
-  FulfillmentMode,
+  PaymentChannel,
+  ProviderProfileRecord,
+  ProviderVerificationSummary,
   filterAndSortListings,
   createListingRecordFromInput,
   calculateDaysBetween,
@@ -22,6 +25,13 @@ import {
   reconcileBookingLifecycleByDate,
   normalizeListingMedia,
   collectListingCloudinaryPublicIds,
+  validateGSTIN,
+  normalizeGSTIN,
+  validateProviderProfileInput,
+  isProviderProfileVerified,
+  slugifyOwner,
+  MAX_VERIFICATION_PHOTOS,
+  isSafeMediaSource,
 } from './rules';
 import { getCategoryLabel, getKindLabel } from './taxonomy';
 
@@ -57,6 +67,8 @@ async function ensureMongoReady(): Promise<Db> {
   const bookingsCol = db.collection<BookingRecord>('bookings');
   const shortlistCol =
     db.collection<{ user_id: string; listing_ids: string[] }>('shortlists');
+  const profilesCol =
+    db.collection<ProviderProfileRecord>('provider_profiles');
 
   await Promise.all([
     listingsCol.createIndex({ id: 1 }, { unique: true }),
@@ -64,6 +76,7 @@ async function ensureMongoReady(): Promise<Db> {
     bookingsCol.createIndex({ id: 1 }, { unique: true }),
     bookingsCol.createIndex({ listing_id: 1, created_at: -1 }),
     shortlistCol.createIndex({ user_id: 1 }, { unique: true }),
+    profilesCol.createIndex({ user_id: 1 }, { unique: true }),
   ]);
 
   await Promise.all([
@@ -77,6 +90,271 @@ async function ensureMongoReady(): Promise<Db> {
 
   global._sethouseMongoReady = true;
   return db;
+}
+
+function toPublicVerificationSummary(
+  profile: ProviderProfileRecord | null | undefined
+): ProviderVerificationSummary | null {
+  if (!profile) return null;
+  const verified =
+    profile.verification_status === 'verified' ||
+    isProviderProfileVerified(profile);
+  return {
+    about_bio: profile.about_bio || '',
+    studio_name: profile.studio_name || profile.full_name || '',
+    city: profile.city || 'Mumbai',
+    pickup_address: profile.pickup_address || '',
+    verification_photos: profile.verification_photos || [],
+    verification_video: profile.verification_video || null,
+    verified,
+  };
+}
+
+async function attachPublicVerificationToListings(
+  listings: ListingRecord[],
+  db: Db
+): Promise<ListingRecord[]> {
+  if (listings.length === 0) return listings;
+  const ownerIds = Array.from(
+    new Set(listings.map((l) => l.owner_id).filter(Boolean))
+  );
+  if (ownerIds.length === 0) return listings;
+
+  const profiles = await db
+    .collection<ProviderProfileRecord>('provider_profiles')
+    .find({ user_id: { $in: ownerIds } }, { projection: { _id: 0 } })
+    .toArray();
+
+  const profileMap = new Map<string, ProviderProfileRecord>();
+  for (const p of profiles) {
+    profileMap.set(p.user_id, p);
+  }
+
+  return listings.map((listing) => {
+    const profile = profileMap.get(listing.owner_id);
+    if (!profile) return listing;
+    const summary = toPublicVerificationSummary(profile);
+    return {
+      ...listing,
+      pickup_address: listing.pickup_address || profile.pickup_address || null,
+      verified_until:
+        summary?.verified && !listing.verified_until
+          ? '2028-12-31'
+          : listing.verified_until,
+      owner_verification: summary,
+    };
+  });
+}
+
+export async function getProviderProfile(
+  userId: string,
+  fallback?: {
+    slug?: string;
+    fullName?: string;
+    studioName?: string;
+    city?: string;
+  }
+): Promise<ProviderProfileRecord> {
+  const safeId = String(userId);
+  const db = await ensureMongoReady();
+  const existing = await db
+    .collection<ProviderProfileRecord>('provider_profiles')
+    .findOne({ user_id: safeId }, { projection: { _id: 0 } });
+
+  if (existing) {
+    return existing;
+  }
+
+  const fullName = fallback?.fullName || CURRENT_USER.name;
+  const studioName = fallback?.studioName || fullName;
+  const city = fallback?.city || 'Mumbai';
+
+  if (safeId === CURRENT_USER.id) {
+    return {
+      user_id: CURRENT_USER.id,
+      slug: CURRENT_USER.slug,
+      full_name: CURRENT_USER.name,
+      studio_name: CURRENT_USER.studioName,
+      city: CURRENT_USER.city,
+      pickup_address: CURRENT_USER.pickupAddress,
+      about_bio: CURRENT_USER.bio,
+      gst_number: CURRENT_USER.gstNumber,
+      has_transacted: false,
+      verification_photos: [
+        {
+          id: 'demo-ver-photo-1',
+          kind: 'photo',
+          url: 'cld-sample-5',
+          caption: 'KinoGrip Studios Andheri equipment bay',
+        },
+      ],
+      verification_video: {
+        id: 'demo-ver-vid-1',
+        kind: 'video',
+        url: 'cld-sample-5',
+        caption: 'Studio walkthrough & gear serial verification',
+      },
+      verification_status: 'verified',
+      updated_at: new Date().toISOString(),
+    };
+  }
+
+  return {
+    user_id: safeId,
+    slug: fallback?.slug || slugifyOwner(fullName),
+    full_name: fullName,
+    studio_name: studioName,
+    city,
+    pickup_address: '',
+    about_bio: '',
+    gst_number: null,
+    has_transacted: false,
+    verification_photos: [],
+    verification_video: null,
+    verification_status: 'incomplete',
+    updated_at: new Date().toISOString(),
+  };
+}
+
+export async function upsertProviderProfile(
+  userId: string,
+  input: {
+    full_name?: string;
+    studio_name: string;
+    city: string;
+    pickup_address: string;
+    about_bio: string;
+    gst_number?: string | null;
+    verification_photos: ListingMediaItem[];
+    verification_video: ListingMediaItem | null;
+  }
+): Promise<ProviderProfileRecord> {
+  const safeId = String(userId);
+  const check = validateProviderProfileInput(input);
+  if (!check.valid) {
+    throw new Error(check.error || 'Invalid verification profile details.');
+  }
+
+  const db = await ensureMongoReady();
+  const existing = await db
+    .collection<ProviderProfileRecord>('provider_profiles')
+    .findOne({ user_id: safeId }, { projection: { _id: 0 } });
+
+  const cleanPhotos: ListingMediaItem[] = (input.verification_photos || [])
+    .filter((p) => p && typeof p.url === 'string' && isSafeMediaSource(p.url))
+    .slice(0, MAX_VERIFICATION_PHOTOS)
+    .map((p, idx) => ({
+      id: p.id || `ver-photo-${idx + 1}`,
+      kind: 'photo',
+      url: p.url.trim(),
+      public_id: p.public_id || null,
+      caption: p.caption?.trim() || `Verification photo ${idx + 1}`,
+    }));
+
+  const cleanVideo: ListingMediaItem | null =
+    input.verification_video &&
+    typeof input.verification_video.url === 'string' &&
+    isSafeMediaSource(input.verification_video.url)
+      ? {
+          id: input.verification_video.id || 'ver-video-1',
+          kind: 'video',
+          url: input.verification_video.url.trim(),
+          public_id: input.verification_video.public_id || null,
+          caption:
+            input.verification_video.caption?.trim() ||
+            'Provider & equipment walkthrough video',
+        }
+      : null;
+
+  const gstNormalized = normalizeGSTIN(input.gst_number);
+  const nextGst = gstNormalized || existing?.gst_number || null;
+
+  const studioName = input.studio_name.trim();
+  const fullName = input.full_name?.trim() || existing?.full_name || studioName;
+  const slug = existing?.slug || slugifyOwner(studioName);
+
+  const nextProfile: ProviderProfileRecord = {
+    user_id: safeId,
+    slug,
+    full_name: fullName,
+    studio_name: studioName,
+    city: input.city.trim(),
+    pickup_address: input.pickup_address.trim(),
+    about_bio: input.about_bio.trim(),
+    gst_number: nextGst,
+    has_transacted: existing?.has_transacted || false,
+    verification_photos: cleanPhotos,
+    verification_video: cleanVideo,
+    verification_status: 'incomplete',
+    updated_at: new Date().toISOString(),
+  };
+
+  nextProfile.verification_status = isProviderProfileVerified(nextProfile)
+    ? 'verified'
+    : 'incomplete';
+
+  await db
+    .collection<ProviderProfileRecord>('provider_profiles')
+    .updateOne({ user_id: safeId }, { $set: nextProfile }, { upsert: true });
+
+  await db.collection<ListingRecord>('listings').updateMany(
+    { owner_id: safeId },
+    {
+      $set: {
+        owner_name: studioName,
+        pickup_address: nextProfile.pickup_address,
+        verified_until:
+          nextProfile.verification_status === 'verified' ? '2028-12-31' : null,
+      },
+    }
+  );
+
+  return nextProfile;
+}
+
+async function saveUserGstOnProfile(
+  db: Db,
+  userId: string,
+  gstNumber: string,
+  fallbackName?: string
+): Promise<void> {
+  if (!userId) return;
+  const normalized = normalizeGSTIN(gstNumber);
+  if (!normalized) return;
+
+  const existing = await db
+    .collection<ProviderProfileRecord>('provider_profiles')
+    .findOne({ user_id: userId }, { projection: { _id: 0 } });
+
+  if (existing) {
+    await db.collection<ProviderProfileRecord>('provider_profiles').updateOne(
+      { user_id: userId },
+      {
+        $set: {
+          gst_number: normalized,
+          has_transacted: true,
+          updated_at: new Date().toISOString(),
+        },
+      }
+    );
+  } else {
+    const name = fallbackName || 'SetHouse Member';
+    await db.collection<ProviderProfileRecord>('provider_profiles').insertOne({
+      user_id: userId,
+      slug: slugifyOwner(name),
+      full_name: name,
+      studio_name: name,
+      city: 'Mumbai',
+      pickup_address: '',
+      about_bio: '',
+      gst_number: normalized,
+      has_transacted: true,
+      verification_photos: [],
+      verification_video: null,
+      verification_status: 'incomplete',
+      updated_at: new Date().toISOString(),
+    });
+  }
 }
 
 async function reconcileBookingsInStore(
@@ -147,10 +425,12 @@ export async function listListings(
 ): Promise<ListingRecord[]> {
   const db = await ensureMongoReady();
   const query = ownerId ? { owner_id: String(ownerId) } : {};
-  const all = await db
+  const rawAll = await db
     .collection<ListingRecord>('listings')
     .find(query, { projection: { _id: 0 } })
     .toArray();
+
+  const all = await attachPublicVerificationToListings(rawAll, db);
 
   if (includeInactive) {
     return [...all].sort(
@@ -172,8 +452,10 @@ export async function getListingById(
   const safeId = String(id);
   const db = await ensureMongoReady();
 
-  const listing = await syncListingBookedDates(safeId);
-  if (!listing) return null;
+  const synced = await syncListingBookedDates(safeId);
+  if (!synced) return null;
+
+  const [listing] = await attachPublicVerificationToListings([synced], db);
 
   const rawBookings = await db
     .collection<BookingRecord>('bookings')
@@ -201,20 +483,36 @@ export async function createListing(
   input: NewListingInput
 ): Promise<ListingRecord> {
   const id = `lst-${Date.now().toString(36)}`;
+  const ownerId = input.owner_id || CURRENT_USER.id;
+  const db = await ensureMongoReady();
+  const profile = await getProviderProfile(ownerId, {
+    slug: input.owner_slug,
+    fullName: input.owner_name,
+    studioName: input.owner_name,
+    city: input.city,
+  });
+
   const record = createListingRecordFromInput(
     {
       ...input,
-      owner_id: input.owner_id || CURRENT_USER.id,
-      owner_slug: input.owner_slug || CURRENT_USER.slug,
-      owner_name: input.owner_name || CURRENT_USER.studioName,
+      owner_id: ownerId,
+      owner_slug: input.owner_slug || profile.slug || CURRENT_USER.slug,
+      owner_name:
+        input.owner_name || profile.studio_name || CURRENT_USER.studioName,
+      pickup_address:
+        input.pickup_address || profile.pickup_address || input.city,
     },
     id
   );
 
-  const db = await ensureMongoReady();
+  if (profile.verification_status === 'verified') {
+    record.verified_until = '2028-12-31';
+  }
+
   await db.collection<ListingRecord>('listings').insertOne({ ...record });
 
-  return record;
+  const [enriched] = await attachPublicVerificationToListings([record], db);
+  return enriched;
 }
 
 export async function updateListing(
@@ -264,6 +562,10 @@ export async function updateListing(
         : current.description,
     city:
       typeof updates.city === 'string' ? updates.city.trim() : current.city,
+    pickup_address:
+      updates.pickup_address !== undefined
+        ? updates.pickup_address?.trim() || null
+        : current.pickup_address || null,
     price_paise,
     price_unit: isSale ? 'item' : updates.price_unit || current.price_unit,
     condition: isSale ? updates.condition || current.condition || 'used' : null,
@@ -515,17 +817,19 @@ export async function createBooking(input: {
   start_date?: string;
   end_date?: string;
   brief: string;
+  buyer_id?: string;
   customer_name?: string;
-  fulfillment_mode?: FulfillmentMode;
-  shipping_address?: string | null;
+  buyer_gstin?: string | null;
+  payment_channel?: PaymentChannel;
 }): Promise<BookingRecord> {
   const safeListingId = String(input.listing_id);
-  const found = await getListingById(safeListingId);
+  const found = await getListingById(safeListingId, input.buyer_id);
   if (!found) {
     throw new Error('Listing not found.');
   }
   const listing = found.listing;
   const isPurchase = listing.kind === 'equipment_sale';
+  const db = await ensureMongoReady();
 
   let start = '';
   let end = '';
@@ -548,33 +852,46 @@ export async function createBooking(input: {
         `Date ${unavailableDate} is not available on this listing's calendar. Please choose open dates.`
       );
     }
-  } else {
-    if (!input.shipping_address || !input.shipping_address.trim()) {
-      throw new Error(
-        'Please enter a delivery address for Cash on Delivery shipping.'
-      );
-    }
   }
 
-  const id = isPurchase
-    ? `po-${Date.now().toString(36)}`
-    : `bk-${Date.now().toString(36)}`;
+  const buyerId = input.buyer_id || CURRENT_USER.id;
+  const buyerProfile = await getProviderProfile(buyerId);
+  const gstCheck = validateGSTIN(input.buyer_gstin || buyerProfile.gst_number);
+  if (!gstCheck.valid) {
+    throw new Error(
+      gstCheck.error ||
+        'GST number (15-character GSTIN) is mandatory at the time of first transaction.'
+    );
+  }
+
+  const providerProfile = listing.owner_id
+    ? await getProviderProfile(listing.owner_id)
+    : null;
+
   const customerName =
     typeof input.customer_name === 'string' && input.customer_name.trim()
       ? input.customer_name.trim()
       : `${CURRENT_USER.name} (${CURRENT_USER.studioName})`;
+
+  await saveUserGstOnProfile(db, buyerId, gstCheck.value, customerName);
+
+  const id = isPurchase
+    ? `po-${Date.now().toString(36)}`
+    : `bk-${Date.now().toString(36)}`;
   const now = new Date().toISOString();
-  const fulfillmentMode: FulfillmentMode = isPurchase
-    ? 'delivery'
-    : input.fulfillment_mode === 'pickup'
-      ? 'pickup'
-      : 'delivery';
+  const pickupLocation =
+    listing.pickup_address ||
+    listing.owner_verification?.pickup_address ||
+    listing.city;
 
   const quoteBreakdown =
     listing.price_paise === null
       ? {
           quote_paise: null,
+          hirer_fee_paise: null,
+          provider_fee_paise: null,
           fee_paise: null,
+          total_payable_paise: null,
           provider_net_paise: null,
         }
       : calculateBookingQuoteBreakdown(
@@ -585,31 +902,45 @@ export async function createBooking(input: {
     typeof input.brief === 'string' && input.brief.trim()
       ? input.brief.trim()
       : isPurchase
-        ? `Purchase order (Cash on Delivery) for ${listing.title}.`
-        : `${days}-day shoot inquiry in ${listing.city}.`;
+        ? `Self-pickup purchase request via SetHouse Platform Checkout for ${listing.title}.`
+        : `${days}-day self-pickup booking in ${listing.city}.`;
+
+  const channel: PaymentChannel =
+    input.payment_channel === 'card' || input.payment_channel === 'netbanking'
+      ? input.payment_channel
+      : 'upi';
+
+  const paymentRef = `SH-PAY-${Date.now().toString(36).toUpperCase()}`;
 
   const record: BookingRecord = {
     id,
     order_type: isPurchase ? 'purchase' : 'rental',
-    payment_method: 'cash_on_delivery',
-    fulfillment_mode: fulfillmentMode,
-    shipping_address: input.shipping_address?.trim() || null,
+    payment_method: 'platform_online',
+    payment_channel: channel,
+    payment_ref: paymentRef,
+    fulfillment_mode: 'pickup',
+    pickup_location: pickupLocation,
+    shipping_address: null,
     dispatch_note: null,
     listing_id: listing.id,
     listing_title: listing.title,
     listing_kind: listing.kind,
     listing_category_label: listing.category_label,
     listing_city: listing.city,
+    owner_id: listing.owner_id,
     owner_slug: listing.owner_slug,
+    buyer_id: buyerId,
     customer_name: customerName,
     provider_name: listing.owner_name,
+    buyer_gstin: gstCheck.value,
+    provider_gstin: providerProfile?.gst_number || null,
     start_date: start,
     end_date: end,
     days_count: days,
     brief: briefText,
     status: 'requested',
     ...quoteBreakdown,
-    payment_status: 'cod_pending',
+    payment_status: 'paid_escrow',
     checklist: buildDefaultChecklist(listing.kind),
     events: [
       {
@@ -618,15 +949,14 @@ export async function createBooking(input: {
         by_name: customerName,
         at: now,
         note: isPurchase
-          ? `Book Request placed (Cash on Delivery) · Ship to: ${input.shipping_address?.trim()}`
-          : briefText,
+          ? `Book Request placed via SetHouse Platform Payment (${paymentRef}) · Self-Pickup at ${pickupLocation}`
+          : `Request & platform escrow placed (${paymentRef}) · Self-Pickup at ${pickupLocation}`,
       },
     ],
     review: null,
     created_at: now,
   };
 
-  const db = await ensureMongoReady();
   await db.collection<BookingRecord>('bookings').insertOne({ ...record });
 
   return record;
@@ -639,6 +969,7 @@ export async function performBookingAction(
     quoteRupees?: number | null;
     note?: string | null;
     dispatchNote?: string | null;
+    providerGstin?: string | null;
     actorRole?: 'customer' | 'provider';
   }
 ): Promise<{
@@ -653,6 +984,42 @@ export async function performBookingAction(
   }
 
   const db = await ensureMongoReady();
+  const role = payload.actorRole || 'provider';
+
+  let resolvedProviderGst: string | null = existing.provider_gstin || null;
+
+  if (
+    role === 'provider' &&
+    (action === 'accept_confirm' || action === 'deliver')
+  ) {
+    const listingDoc = await db
+      .collection<ListingRecord>('listings')
+      .findOne({ id: existing.listing_id }, { projection: { _id: 0 } });
+    const ownerId = existing.owner_id || listingDoc?.owner_id || '';
+    const providerProfile = ownerId
+      ? await getProviderProfile(ownerId)
+      : null;
+
+    const gstCheck = validateGSTIN(
+      payload.providerGstin ||
+        existing.provider_gstin ||
+        providerProfile?.gst_number
+    );
+    if (!gstCheck.valid) {
+      throw new Error(
+        'Provider GST number (15-character GSTIN) is mandatory on your first transaction before confirming or handing over.'
+      );
+    }
+    resolvedProviderGst = gstCheck.value;
+    if (ownerId) {
+      await saveUserGstOnProfile(
+        db,
+        ownerId,
+        gstCheck.value,
+        existing.provider_name
+      );
+    }
+  }
 
   if (action === 'accept_confirm' && existing.order_type === 'rental') {
     const requestedDates = expandDateRange(
@@ -667,13 +1034,16 @@ export async function performBookingAction(
       );
   }
 
-  const updated = applyBookingAction(existing, action, payload);
+  const updated = applyBookingAction(existing, action, {
+    ...payload,
+    providerGstin: resolvedProviderGst,
+  });
 
   await db
     .collection<BookingRecord>('bookings')
     .updateOne({ id: safeBookingId }, { $set: updated });
 
-  // If this was an equipment purchase and it just got Delivered -> auto-remove listing & cancel competing open requests
+  // If this was an equipment purchase and buyer picked it up -> settle payout & auto-remove listing
   let listingAutoRemoved = false;
   let updatedListing: ListingRecord | null = null;
 
@@ -686,7 +1056,6 @@ export async function performBookingAction(
     });
     listingAutoRemoved = deleteRes.deleted;
 
-    // Gracefully cancel any other competing pending purchase requests on the sold item
     const competing = (await listBookings(updated.listing_id)).filter(
       (b) => b.id !== updated.id && b.status === 'requested'
     );
@@ -701,7 +1070,7 @@ export async function performBookingAction(
             by_role: 'system',
             by_name: 'SetHouse Order Sync',
             at: new Date().toISOString(),
-            note: 'Equipment was sold and delivered to another buyer.',
+            note: 'Equipment was sold and picked up by another buyer.',
           },
         ],
       };
@@ -713,7 +1082,6 @@ export async function performBookingAction(
     updatedListing = await syncListingBookedDates(updated.listing_id);
   }
 
-  // Also run automatic schedule check right away in case shoot dates are today/past
   const { updated: reconciled, changed } =
     reconcileBookingLifecycleByDate(updated);
   if (changed) {
@@ -796,10 +1164,11 @@ export async function getShortlistedListings(
     .findOne({ user_id: userId });
   const ids = slDoc?.listing_ids || [];
   if (ids.length === 0) return [];
-  return db
+  const raw = await db
     .collection<ListingRecord>('listings')
     .find({ id: { $in: ids }, active: true }, { projection: { _id: 0 } })
     .toArray();
+  return attachPublicVerificationToListings(raw, db);
 }
 
 export async function toggleShortlistItem(

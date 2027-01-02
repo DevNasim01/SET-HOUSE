@@ -4,8 +4,11 @@ export interface CurrentUserProfile {
   name: string;
   studioName: string;
   city: string;
+  pickupAddress: string;
   email: string;
   bio: string;
+  gstNumber: string | null;
+  verificationStatus: 'verified' | 'incomplete';
 }
 
 export const CURRENT_USER: CurrentUserProfile = {
@@ -14,6 +17,9 @@ export const CURRENT_USER: CurrentUserProfile = {
   name: 'Aarav Mehta',
   studioName: 'KinoGrip Studios Andheri',
   city: 'Mumbai',
+  pickupAddress: 'Plot 18, Veera Desai Industrial Estate, Andheri West, Mumbai',
   email: 'aarav@sethouse.in',
-  bio: 'Line producer & equipment partner based in Andheri West, Mumbai.',
+  bio: 'Line producer & cinema equipment house based in Andheri West, Mumbai.',
+  gstNumber: null,
+  verificationStatus: 'verified',
 };
