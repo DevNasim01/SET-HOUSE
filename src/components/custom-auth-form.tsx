@@ -35,58 +35,9 @@ interface OAuthOption {
   label: string;
 }
 
-interface ClerkEnvShape {
-  loaded?: boolean;
-  environment?: {
-    userSettings?: {
-      authenticatableSocialStrategies?: string[];
-      social?: Record<
-        string,
-        {
-          enabled?: boolean;
-          authenticatable?: boolean;
-          name?: string;
-          strategy?: string;
-        }
-      >;
-    };
-  };
-}
-
 const DEFAULT_OAUTH_OPTIONS: OAuthOption[] = [
   { strategy: 'oauth_google', label: 'Google' },
 ];
-
-function getEnabledOAuthOptions(clerkObj: unknown): {
-  options: OAuthOption[];
-  hasConfiguredProviders: boolean;
-} {
-  const envClerk = clerkObj as ClerkEnvShape | null | undefined;
-  const userSettings = envClerk?.environment?.userSettings;
-  const socialMap = userSettings?.social || {};
-  const strategies = userSettings?.authenticatableSocialStrategies || [];
-
-  const configured: OAuthOption[] = [];
-  for (const strategy of strategies) {
-    if (!strategy.startsWith('oauth_')) continue;
-    const provider = socialMap[strategy];
-    const fallbackName = strategy
-      .replace(/^oauth_/, '')
-      .replace(/^custom_/, '')
-      .replace(/_/g, ' ')
-      .replace(/\b\w/g, (c) => c.toUpperCase());
-    configured.push({
-      strategy: strategy as OAuthStrategy,
-      label: provider?.name || fallbackName,
-    });
-  }
-
-  if (configured.length > 0) {
-    return { options: configured, hasConfiguredProviders: true };
-  }
-
-  return { options: DEFAULT_OAUTH_OPTIONS, hasConfiguredProviders: false };
-}
 
 function extractErrorMessage(
   err: { message?: string; longMessage?: string } | null | undefined,
@@ -186,8 +137,7 @@ export function ClerkConnectedAuth({
   const [submitting, setSubmitting] = useState(false);
   const [oauthStrategy, setOauthStrategy] = useState<string | null>(null);
 
-  const { options: oauthOptions, hasConfiguredProviders } =
-    getEnabledOAuthOptions(clerk);
+  const oauthOptions = DEFAULT_OAUTH_OPTIONS;
 
   const busy =
     submitting ||
@@ -197,13 +147,6 @@ export function ClerkConnectedAuth({
 
   const handleOAuthClick = async (strategy: OAuthStrategy, label: string) => {
     setLocalError(null);
-    if (!hasConfiguredProviders) {
-      setLocalError(
-        `${label} OAuth is not turned on yet for this Clerk app (${CLERK_APPLICATION_ID}). Enable ${label} under Configure → SSO Connections in your Clerk Dashboard to activate one-click ${label} sign-in.`
-      );
-      return;
-    }
-
     setOauthStrategy(strategy);
     try {
       if (tab === 'signin') {

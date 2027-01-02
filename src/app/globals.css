@@ -2,3 +2,20 @@
 @import "tw-animate-css";
 
 @custom-variant dark (&:where(.dark, .dark *));
+
+.cl-userButtonPopoverActionButton,
+.cl-userButtonPopoverActionButton *,
+.cl-userButtonPopoverActionButton:hover,
+.cl-userButtonPopoverActionButton:hover *,
+.cl-userButtonPopoverActionButton:focus-visible,
+.cl-userButtonPopoverActionButton:focus-visible *,
+.cl-userButtonPopoverActionButton:active,
+.cl-userButtonPopoverActionButton:active * {
+  color: #e2e8f0 !important;
+}
+
+.cl-userButtonPopoverActionButton:hover,
+.cl-userButtonPopoverActionButton:focus-visible,
+.cl-userButtonPopoverActionButton:active {
+  background-color: #1e293b !important;
+}
